@@ -48,7 +48,7 @@ Changelog = "https://github.com/mguyard/pydiagral/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = [
-    "mypy==2.4.0",
+    "mypy==2.4.1",
     "python-dotenv",
     "pytest",
     "pytest-asyncio",
