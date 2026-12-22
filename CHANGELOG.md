@@ -1,3 +1,10 @@
+# [2.0.0-beta.4](https://github.com/mguyard/pydiagral/compare/v2.0.0-beta.3...v2.0.0-beta.4) (2026-12-22)
+
+
+### Features
+
+* **api:** ✨ Measure the clock offset from Diagral's `Date` header ([e4d6f72](https://github.com/mguyard/pydiagral/commit/e4d6f72851bbf6853fc1e42ea0e5e8d3062612d2))
+
 # [2.0.0-beta.3](https://github.com/mguyard/pydiagral/compare/v2.0.0-beta.2...v2.0.0-beta.3) (2026-10-25)
 
 
