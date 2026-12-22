@@ -8,6 +8,8 @@ retrieving system status, and controlling various aspects of the alarm system.
 from __future__ import annotations
 
 import copy
+from datetime import UTC
+from email.utils import parsedate_to_datetime
 import logging
 import math
 import re
@@ -21,9 +23,11 @@ from .constants import (
     AUTOMATISM_ACTIONS,
     AUTOMATISM_CANALS,
     BASE_URL,
+    DATE_HEADER_RESOLUTION,
     DEFAULT_REQUEST_TIMEOUT,
     DEFAULT_VENDOR,
     ISSUES_URL,
+    MAX_CLOCK_ROUND_TRIP,
     REDACTED,
     VENDORS,
 )
@@ -180,11 +184,57 @@ class DiagralAPI:
         # Set default values for other attributes
         self.alarm_configuration: AlarmConfiguration | None = None
         self.__response_shapes: dict[str, Any] = {}
+        self.__clock_offset: float | None = None
 
     @property
     def request_timeout(self) -> float:
         """Seconds allowed for each request to the Diagral cloud."""
         return self.__request_timeout
+
+    @property
+    def clock_offset(self) -> float | None:
+        """Seconds the local clock runs ahead of the Diagral cloud's, negative when behind.
+
+        Diagral rejects a signed request whose `X-TIMESTAMP` falls outside a time
+        window its documentation does not size, with the same HTTP 401 as a wrong
+        key, secret or PIN code. A large offset points to that cause.
+
+        It is measured on every response that carries an HTTP `Date` header, signed
+        or not and whatever its status, so it is there after a rejected request too.
+        `ping()` refreshes it without credentials. It compares the middle of the
+        round trip with the middle of the second the header names. The server may
+        set the header anywhere in the round trip, so a response slower than
+        `constants.MAX_CLOCK_ROUND_TRIP` is ignored. Diagral's header may itself lag
+        a second behind, so the offset is accurate to about two seconds.
+
+        Returns:
+            float | None: The last offset measured, or None until a fast enough
+                response with a readable `Date` header arrived.
+
+        """
+        return self.__clock_offset
+
+    def __measure_clock(
+        self, date_header: str | None, sent_at: float, round_trip: float
+    ) -> None:
+        """Keep the clock offset a response's `Date` header gives, if it is reliable."""
+        if not date_header:
+            return
+        if round_trip > MAX_CLOCK_ROUND_TRIP:
+            _LOGGER.debug(
+                "Ignoring the Date header of a %.1f s round trip from Diagral",
+                round_trip,
+            )
+            return
+        try:
+            server_time = parsedate_to_datetime(date_header)
+        except (TypeError, ValueError, IndexError):
+            _LOGGER.debug("Ignoring an unreadable Date header from Diagral")
+            return
+        if server_time.tzinfo is None:
+            server_time = server_time.replace(tzinfo=UTC)
+        server_middle = server_time.timestamp() + DATE_HEADER_RESOLUTION / 2
+        self.__clock_offset = sent_at + round_trip / 2 - server_middle
 
     @property
     def __serial(self) -> str:
@@ -303,6 +353,8 @@ class DiagralAPI:
             Redacted(kwargs.get("json", {})),
         )
 
+        sent_at = time.time()
+        sent_monotonic = time.monotonic()
         try:
             async with self.session.request(
                 method,
@@ -313,6 +365,12 @@ class DiagralAPI:
                 ),
                 **kwargs,
             ) as response:
+                # Monotonic, so a clock step during the request cannot skew the middle.
+                self.__measure_clock(
+                    response.headers.get("Date"),
+                    sent_at,
+                    time.monotonic() - sent_monotonic,
+                )
                 status = response.status
                 _LOGGER.debug("Received Diagral HTTP status %s", status)
                 if status >= 400:
@@ -691,6 +749,8 @@ class DiagralAPI:
 
     async def ping(self) -> Ping:
         """Check that the Diagral cloud answers. No credential is needed.
+
+        It also refreshes `clock_offset`.
 
         Returns:
             Ping: The status the cloud reports.

@@ -25,6 +25,12 @@ AUTOMATISM_CANALS = (
 # Seconds allowed for a whole request (connection, sending, response).
 DEFAULT_REQUEST_TIMEOUT = 30
 
+# Seconds: the HTTP Date header carries whole seconds.
+DATE_HEADER_RESOLUTION = 1
+# Longest round trip, in seconds, whose Date header measures the clock offset: the
+# header may be set anywhere in the round trip, so it bounds the error to half of it.
+MAX_CLOCK_ROUND_TRIP = 2
+
 # Where the models ask users to report a payload they do not fit.
 ISSUES_URL = "https://github.com/mguyard/pydiagral/issues"
 

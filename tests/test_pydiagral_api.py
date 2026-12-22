@@ -2841,6 +2841,7 @@ class _FakeResponse:
         """Store the status code and JSON body to return."""
         self.status = status
         self._body = body
+        self.headers = {}
 
     async def json(self):
         """Return the JSON body."""
@@ -3430,10 +3431,15 @@ class Response:
     """Supply the asynchronous response context consumed by ``_request``."""
 
     def __init__(
-        self, status: int = 200, payload: Any = None, error: Exception | None = None
+        self,
+        status: int = 200,
+        payload: Any = None,
+        error: Exception | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
-        """Set the HTTP status and simulated JSON response."""
+        """Set the HTTP status, headers and simulated JSON response."""
         self.status = status
+        self.headers = headers or {}
         self.json = AsyncMock(return_value=payload, side_effect=error)
 
     async def __aenter__(self) -> Self:
@@ -3468,9 +3474,10 @@ def install_response(
     status: int = 200,
     payload: Any = None,
     error: Exception | None = None,
+    headers: dict[str, str] | None = None,
 ) -> Response:
     """Provide a response without constructing a real HTTP connection."""
-    response = Response(status, payload, error)
+    response = Response(status, payload, error, headers)
     api.session = SimpleNamespace(closed=False, request=Mock(return_value=response))
     return response
 
@@ -3582,6 +3589,90 @@ async def test_versioned_requests_keep_the_api_version(
     await api._request("GET", "users/me")  # noqa: SLF001
     request = api.session.request  # type: ignore[union-attr]
     assert request.call_args.args == ("GET", "http://fake-cloud/v1/users/me")
+
+
+def freeze_clock(monkeypatch: pytest.MonkeyPatch, sent_at: float, round_trip: float):
+    """Make `_request` see a fixed send time and round trip, without touching the loop."""
+    monkeypatch.setattr(
+        api_module,
+        "time",
+        SimpleNamespace(
+            time=Mock(return_value=sent_at),
+            monotonic=Mock(side_effect=[100.0, 100.0 + round_trip]),
+        ),
+    )
+
+
+# The server's Date names 22:26:00; the round trip's middle is 22:27:00.5 local.
+SERVER_DATE = "Tue, 22 Dec 2026 22:26:00 GMT"
+LOCAL_SENT_AT = datetime(2026, 12, 22, 22, 27, 0, 300000, tzinfo=UTC).timestamp()
+
+
+def test_clock_offset_is_unknown_before_any_response(api: DiagralAPI) -> None:
+    """Test that no clock offset is reported before Diagral has answered."""
+    assert api.clock_offset is None
+
+
+@pytest.mark.parametrize(
+    "date",
+    [SERVER_DATE, "Tue, 22 Dec 2026 22:26:00 -0000", "Tue, 22 Dec 2026 23:26:00 +0100"],
+    ids=["gmt", "no-zone", "offset-zone"],
+)
+async def test_ping_measures_the_clock_offset(
+    api: DiagralAPI, monkeypatch: pytest.MonkeyPatch, date: str
+) -> None:
+    """Test that the offset compares the round trip's middle with the Date header."""
+    freeze_clock(monkeypatch, LOCAL_SENT_AT, round_trip=0.4)
+    install_response(api, 200, {"status": "we're alive"}, headers={"Date": date})
+    await api.ping()
+    # Local 22:27:00.5 against the middle of Diagral's second, 22:26:00.5.
+    assert api.clock_offset == pytest.approx(60.0)
+
+
+async def test_clock_offset_is_measured_on_a_rejected_request(
+    api: DiagralAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test that a 401 still reports the clock offset, the cause it may reveal."""
+    freeze_clock(monkeypatch, LOCAL_SENT_AT, round_trip=0.4)
+    install_response(api, 401, {}, headers={"Date": SERVER_DATE})
+    with pytest.raises(AuthenticationError):
+        await api.get_system_status()
+    assert api.clock_offset == pytest.approx(60.0)
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{}, {"Date": "not a date"}, {"Date": ""}],
+    ids=["missing", "unreadable", "empty"],
+)
+async def test_clock_offset_ignores_a_response_without_a_readable_date(
+    api: DiagralAPI, monkeypatch: pytest.MonkeyPatch, headers: dict[str, str]
+) -> None:
+    """Test that a missing or unreadable Date keeps the last offset, without error."""
+    freeze_clock(monkeypatch, LOCAL_SENT_AT, round_trip=0.4)
+    install_response(api, 200, {"status": "we're alive"}, headers={"Date": SERVER_DATE})
+    await api.ping()
+
+    freeze_clock(monkeypatch, LOCAL_SENT_AT, round_trip=0.4)
+    install_response(api, 200, {"status": "we're alive"}, headers=headers)
+    await api.ping()
+    assert api.clock_offset == pytest.approx(60.0)
+
+
+async def test_clock_offset_ignores_a_slow_response(
+    api: DiagralAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test that a slow answer, whose Date may sit anywhere in it, keeps the last offset."""
+    freeze_clock(monkeypatch, LOCAL_SENT_AT, round_trip=30.0)
+    install_response(api, 200, {"status": "we're alive"}, headers={"Date": SERVER_DATE})
+    await api.ping()
+    assert api.clock_offset is None
+
+    freeze_clock(monkeypatch, LOCAL_SENT_AT, round_trip=0.4)
+    await api.ping()
+    freeze_clock(monkeypatch, LOCAL_SENT_AT, round_trip=30.0)
+    await api.ping()
+    assert api.clock_offset == pytest.approx(60.0)
 
 
 async def test_ping_reports_an_unavailable_cloud(api: DiagralAPI) -> None:
