@@ -50,7 +50,21 @@ class ModelValidationError(ValidationError, ValueError):
 
 
 class ServerError(DiagralAPIError):
-    """Raised when server returns 5xx error."""
+    """Raised when Diagral cannot serve the request for now.
+
+    A 5xx answer raises it, and a busy system raises its subclass
+    `SystemBusyError`: both may succeed when retried later.
+    """
+
+
+class SystemBusyError(ServerError):
+    """Raised when the system is busy: retry later.
+
+    Diagral answers 423 when it cannot open a session with the system, during a
+    video capture for instance, and 429 while another command, or a configuration
+    refresh, runs on the same system. It used to answer 500 in the first case, so
+    this is a `ServerError`, which code that retries an outage already catches.
+    """
 
 
 class ClientError(DiagralAPIError):

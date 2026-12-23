@@ -22,6 +22,10 @@ AUTOMATISM_CANALS = (
     "RELAIS_2_CENTRALE",
 )
 
+# HTTP statuses of a busy system: 423 when Diagral cannot open a session with it,
+# 429 while another command or a configuration refresh runs on it.
+SYSTEM_BUSY_STATUSES = frozenset({423, 429})
+
 # Seconds allowed for a whole request (connection, sending, response).
 DEFAULT_REQUEST_TIMEOUT = 30
 

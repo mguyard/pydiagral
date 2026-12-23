@@ -29,6 +29,7 @@ from .constants import (
     ISSUES_URL,
     MAX_CLOCK_ROUND_TRIP,
     REDACTED,
+    SYSTEM_BUSY_STATUSES,
     VENDORS,
 )
 from .exceptions import (
@@ -42,6 +43,7 @@ from .exceptions import (
     PinCodeError,
     ServerError,
     SessionError,
+    SystemBusyError,
     ValidationError,
 )
 from .models import (
@@ -330,6 +332,7 @@ class DiagralAPI:
             ValidationError: If the request results in a 422 status code or a successful
                 response is not a JSON object.
             ServerError: If the request results in a 5xx status code.
+            SystemBusyError: If the system is busy (423 or 429): retry later.
             ClientError: If there is a network error or timeout.
 
         """
@@ -382,6 +385,11 @@ class DiagralAPI:
                     if status >= 500:
                         raise ServerError(
                             f"Diagral service error (HTTP {status})", status_code=status
+                        )
+                    if status in SYSTEM_BUSY_STATUSES:
+                        raise SystemBusyError(
+                            f"Diagral system busy, retry later (HTTP {status})",
+                            status_code=status,
                         )
                     if status == 422:
                         raise ValidationError(

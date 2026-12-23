@@ -25,6 +25,7 @@ from pydiagral.exceptions import (
     PinCodeError,
     ServerError,
     SessionError,
+    SystemBusyError,
 )
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
@@ -3495,7 +3496,8 @@ def install_response(
         (504, ServerError),
         (400, DiagralAPIError),
         (404, DiagralAPIError),
-        (429, DiagralAPIError),
+        (423, SystemBusyError),
+        (429, SystemBusyError),
     ],
 )
 async def test_http_status_determines_error_even_with_non_json_body(
@@ -3512,8 +3514,33 @@ async def test_http_status_determines_error_even_with_non_json_body(
     assert f"(HTTP {status})" in str(caught.value)
     # "service error" would read as an outage for a request Diagral refused.
     assert ("service error" in str(caught.value)) is (status >= 500)
-    if status in (401, 403, 422) or status >= 500:
+    if status in (401, 403, 422, 423, 429) or status >= 500:
         response.json.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("status", "detail"),
+    [(423, "System is busy, retry later."), (429, "Too many requests")],
+    ids=["busy", "command-in-progress"],
+)
+async def test_busy_system_is_a_retryable_server_error(
+    api: DiagralAPI, status: int, detail: str
+) -> None:
+    """Test that a busy system raises SystemBusyError, which callers retry as a ServerError."""
+    install_response(api, status, {"detail": detail})
+    with pytest.raises(ServerError) as caught:
+        await api.get_system_status()
+    assert type(caught.value) is SystemBusyError
+    assert caught.value.status_code == status
+    assert str(caught.value) == f"Diagral system busy, retry later (HTTP {status})"
+
+
+def test_system_busy_error_is_exported_by_the_package() -> None:
+    """Test that SystemBusyError can be imported from the package root."""
+    import pydiagral  # noqa: PLC0415
+
+    assert pydiagral.SystemBusyError is SystemBusyError
+    assert "SystemBusyError" in pydiagral.__all__
 
 
 @pytest.mark.asyncio
