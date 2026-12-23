@@ -418,10 +418,6 @@ class DiagralAPI:
                             f"Diagral authentication error (HTTP {status})",
                             status_code=status,
                         )
-                    if status >= 500:
-                        raise ServerError(
-                            f"Diagral service error (HTTP {status})", status_code=status
-                        )
                     if status in SYSTEM_BUSY_STATUSES:
                         raise SystemBusyError(
                             f"Diagral system busy, retry later (HTTP {status})",
@@ -434,6 +430,13 @@ class DiagralAPI:
                     except (aiohttp.ContentTypeError, ValueError):
                         error_data = {}
                     known_detail = self.__known_detail(error_data)
+                    if status >= 500:
+                        message = f"Diagral service error (HTTP {status})"
+                        if known_detail:
+                            message = f"{message}: {known_detail}"
+                        raise ServerError(
+                            message, status_code=status, detail=known_detail
+                        )
                     if status == 401 and known_detail == PIN_REJECTED_DETAIL:
                         raise PinCodeError(
                             f"Diagral rejected the PIN code (HTTP {status})",

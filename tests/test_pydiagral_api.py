@@ -3612,8 +3612,9 @@ async def test_http_status_determines_error_even_with_non_json_body(
     assert f"(HTTP {status})" in str(caught.value)
     # "service error" would read as an outage for a request Diagral refused.
     assert ("service error" in str(caught.value)) is (status >= 500)
-    if status in (403, 423, 429) or status >= 500:
+    if status in (403, 423, 429):
         response.json.assert_not_awaited()
+    assert caught.value.detail is None
 
 
 @pytest.mark.parametrize(
@@ -3852,6 +3853,39 @@ async def test_no_anomalies_and_subscription_conflict_are_preserved(
     assert caught.value.status_code == 409
     assert caught.value.detail == "Subscription already exists"
     assert "private-serial" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("status", "detail", "kept"),
+    [
+        (
+            500,
+            (
+                "could not establish connection to system SOAP fault occurred: "
+                "The TTV FACADE00C0FFEE was not found"
+            ),
+            "could not establish connection to system",
+        ),
+        (
+            503,
+            "SOAP service temporarily unavailable.",
+            "SOAP service temporarily unavailable.",
+        ),
+        (500, "Internal failure for FACADE00C0FFEE", None),
+    ],
+    ids=["box-unreachable", "box-not-answering", "unknown"],
+)
+async def test_server_error_keeps_why_the_box_was_not_reached(
+    api: DiagralAPI, status: int, detail: str, kept: str | None
+) -> None:
+    """Test that a 5xx keeps Diagral's known reason, never the serial after it."""
+    install_response(api, status, {"detail": detail})
+    with pytest.raises(ServerError) as caught:
+        await api.get_system_status()
+    assert caught.value.status_code == status
+    assert caught.value.detail == kept
+    assert str(caught.value).startswith(f"Diagral service error (HTTP {status})")
+    assert "FACADE00C0FFEE" not in str(caught.value)
 
 
 def test_diagral_api_error_detail_defaults_to_none() -> None:
