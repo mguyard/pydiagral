@@ -1,3 +1,11 @@
+# [2.0.0-beta.6](https://github.com/mguyard/pydiagral/compare/v2.0.0-beta.5...v2.0.0-beta.6) (2026-12-23)
+
+
+### Features
+
+* **api:** ✨ Add `get_connection_state()` to tell an offline box ([6305eaa](https://github.com/mguyard/pydiagral/commit/6305eaa4378a58d55ab4fe87f24d622bbe99e0d3))
+* **api:** ✨ Keep why Diagral could not reach the alarm box ([ed5959a](https://github.com/mguyard/pydiagral/commit/ed5959a8ad824e9a9332ef5d3eba276b1bf0111c))
+
 # [2.0.0-beta.5](https://github.com/mguyard/pydiagral/compare/v2.0.0-beta.4...v2.0.0-beta.5) (2026-12-23)
 
 
