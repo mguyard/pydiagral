@@ -1,13 +1,18 @@
 ---
 name: Semantic PR
 
+# GitHub blocks pull_request_target on public repositories since 2026-12-02;
+# the check needs no secret, so pull_request is enough.
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - edited
       - synchronize
       - reopened
+
+permissions:
+  pull-requests: write
 
 jobs:
   main:
@@ -18,3 +23,5 @@ jobs:
         with:
           task_types: '["feat","fix","docs","test","ci","refactor","perf","chore"]'
           custom_labels: '{"feat": "feature", "fix": "bug", "docs": "documentation", "test": "testing", "ci": "ci", "refactor": "refactoring", "perf": "performance", "chore": "chore"}'
+          # A fork's pull request gets a read-only token: its title is checked, not labelled.
+          add_label: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
