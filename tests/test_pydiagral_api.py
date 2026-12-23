@@ -3730,7 +3730,32 @@ async def test_no_anomalies_and_subscription_conflict_are_preserved(
     with pytest.raises(DiagralAPIError, match="subscription already exists") as caught:
         await api.register_webhook("https://example.com/hook", subscribe_to_state=True)
     assert caught.value.status_code == 409
+    assert caught.value.detail == "Subscription already exists"
     assert "private-serial" not in str(caught.value)
+
+
+def test_diagral_api_error_detail_defaults_to_none() -> None:
+    """Test that an error raised without a Diagral detail reports none."""
+    error = DiagralAPIError("Diagral API error (HTTP 400)", 400)
+    assert error.detail is None
+    assert DiagralAPIError("x", detail="No anomalies found").detail == (
+        "No anomalies found"
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [(400, {"detail": "Unknown about private-serial"}), (404, "not json")],
+    ids=["unknown-detail", "non-object-body"],
+)
+async def test_unknown_or_missing_detail_is_none(
+    api: DiagralAPI, status: int, body: Any
+) -> None:
+    """Test that `detail` is None when Diagral sent no known message."""
+    install_response(api, status, body)
+    with pytest.raises(DiagralAPIError) as caught:
+        await api.get_configuration()
+    assert caught.value.detail is None
 
 
 @pytest.mark.parametrize(
@@ -3756,6 +3781,7 @@ async def test_webhook_refusal_keeps_diagral_reason(
         await method("https://example.com/hook", subscribe_to_state=True)
     assert str(caught.value) == f"Diagral request validation error (HTTP 422): {reason}"
     assert caught.value.status_code == 422
+    assert caught.value.detail == reason
 
 
 @pytest.mark.parametrize(
@@ -3775,6 +3801,7 @@ async def test_unknown_validation_detail_is_not_echoed(
     with pytest.raises(ValidationError) as caught:
         await api.register_webhook("https://example.com/hook", subscribe_to_state=True)
     assert str(caught.value) == "Diagral request validation error (HTTP 422)"
+    assert caught.value.detail is None
     assert "private" not in str(caught.value)
 
 
@@ -3789,6 +3816,7 @@ async def test_invalid_serial_keeps_diagral_reason(api: DiagralAPI) -> None:
         "Diagral API error (HTTP 400): serial_id must be 14 hexadecimal characters."
     )
     assert caught.value.status_code == 400
+    assert caught.value.detail == "serial_id must be 14 hexadecimal characters."
 
 
 @pytest.mark.parametrize("action", ["update_webhook", "delete_webhook"])
@@ -3805,6 +3833,7 @@ async def test_missing_subscription_keeps_hass_diagral_signal(
         str(caught.value) == "Diagral API error (HTTP 404): No subscription found for"
     )
     assert caught.value.status_code == 404
+    assert caught.value.detail == "No subscription found for"
 
 
 async def test_former_missing_subscription_message_is_not_kept(

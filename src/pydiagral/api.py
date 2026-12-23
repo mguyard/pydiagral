@@ -422,7 +422,9 @@ class DiagralAPI:
                     error_message = f"{label} (HTTP {status})"
                     if known_detail:
                         error_message = f"{error_message}: {known_detail}"
-                    raise error_class(error_message, status_code=status)
+                    raise error_class(
+                        error_message, status_code=status, detail=known_detail
+                    )
                 if status in (204, 205):
                     return ([] if list_body else {}), status
                 try:
@@ -1488,6 +1490,7 @@ class DiagralAPI:
                 raise DiagralAPIError(
                     "Webhook subscription already exists. Please use the 'update' action to modify it.",
                     status_code=e.status_code,
+                    detail=e.detail,
                 ) from e
             raise
         return Webhook.from_dict(response_data)

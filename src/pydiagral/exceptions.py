@@ -2,18 +2,35 @@
 
 
 class DiagralAPIError(Exception):
-    """Base exception for Diagral API errors."""
+    """Base exception for Diagral API errors.
 
-    def __init__(self, message: str, status_code: int | None = None) -> None:
+    Attributes:
+        message (str): The error message.
+        status_code (int | None): The HTTP status Diagral answered, if any.
+        detail (str | None): The message Diagral gave, when it is a known one, such
+            as `Webhook URL must use https`: the matched text alone, without the
+            serial or anything the request sent. None for any other answer.
+
+    """
+
+    def __init__(
+        self,
+        message: str,
+        status_code: int | None = None,
+        *,
+        detail: str | None = None,
+    ) -> None:
         """Initialize the DiagralAPIError.
 
         Args:
             message (str): The error message.
             status_code (int | None): The status code of the error, if any.
+            detail (str | None): The known message Diagral gave, if any.
 
         """
         self.message: str = message
         self.status_code: int | None = status_code
+        self.detail: str | None = detail
         super().__init__(self.message)
 
 
