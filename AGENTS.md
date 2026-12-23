@@ -98,9 +98,9 @@ pytest -v
 pytest --cov=src/pydiagral --cov-report=term-missing   # fails under 80%
 ```
 
-Ruff is pinned once, in the `dev` extra (`ruff==0.17.2`); `lint.yaml` reads the version from there. Bump it there, with the fixes the new release requires. A new ruff release must not be able to turn a green PR red on its own. Ruff takes its target version from `requires-python`. Line length is 88, and `E501` is deliberately ignored. `PLR0917` is ignored because making `DiagralAPI.__init__`'s arguments keyword-only would break callers. `.claude/rules/` is excluded from ruff: ruff also formats Python blocks in Markdown, and those files must stay byte-identical.
+Ruff is pinned once, in the `dev` extra of `pyproject.toml`; `lint.yaml` reads the version from there. Bump it there, with the fixes the new release requires. A new ruff release must not be able to turn a green PR red on its own. Ruff takes its target version from `requires-python`. Line length is 88, and `E501` is deliberately ignored. `PLR0917` is ignored because making `DiagralAPI.__init__`'s arguments keyword-only would break callers. `.claude/rules/` is excluded from ruff: ruff also formats Python blocks in Markdown, and those files must stay byte-identical.
 
-mypy is pinned the same way (`mypy==2.4.0`), for the same reason; a bump comes with the fixes it requires.
+mypy is pinned the same way, for the same reason; a bump comes with the fixes it requires.
 
 There is no Makefile and no `requirements*.txt`.
 
