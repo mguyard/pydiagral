@@ -22,6 +22,23 @@ AUTOMATISM_CANALS = (
     "RELAIS_2_CENTRALE",
 )
 
+# Patterns of the error details an exception message may repeat, matched as
+# regular expressions: only the matched text is kept. A detail may also carry the
+# serial or echo what the request sent, so anything else stays out of messages.
+KEPT_ERROR_DETAILS = (
+    r"No anomalies found",
+    r"Subscription already exists",
+    r"No subscription found for",
+    r"serial_id must be 14 hexadecimal characters\.",
+    # Why Diagral refused a webhook URL, after calling it to check it.
+    r"Webhook endpoint answered \d{3}",
+    r"Webhook endpoint did not answer within \d+ s",
+    r"Webhook endpoint could not be reached",
+    r"Webhook host could not be resolved",
+    r"Webhook URL must point to a public address",
+    r"Webhook URL must use https",
+)
+
 # HTTP statuses of a busy system: 423 when Diagral cannot open a session with it,
 # 429 while another command or a configuration refresh runs on it.
 SYSTEM_BUSY_STATUSES = frozenset({423, 429})

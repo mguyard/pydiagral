@@ -27,6 +27,7 @@ from .constants import (
     DEFAULT_REQUEST_TIMEOUT,
     DEFAULT_VENDOR,
     ISSUES_URL,
+    KEPT_ERROR_DETAILS,
     MAX_CLOCK_ROUND_TRIP,
     REDACTED,
     SYSTEM_BUSY_STATUSES,
@@ -216,6 +217,21 @@ class DiagralAPI:
         """
         return self.__clock_offset
 
+    @staticmethod
+    def __known_detail(error_data: Any) -> str | None:
+        """Return the part of an error's `detail` that matches a known Diagral message.
+
+        A validation error's `detail` is a list echoing the request, and other
+        details may carry the serial, so only a known message is ever returned.
+        """
+        detail = error_data.get("detail") if isinstance(error_data, dict) else None
+        if not isinstance(detail, str):
+            return None
+        for pattern in KEPT_ERROR_DETAILS:
+            if match := re.search(pattern, detail):
+                return match.group(0)
+        return None
+
     def __measure_clock(
         self, date_header: str | None, sent_at: float, round_trip: float
     ) -> None:
@@ -391,41 +407,22 @@ class DiagralAPI:
                             f"Diagral system busy, retry later (HTTP {status})",
                             status_code=status,
                         )
-                    if status == 422:
-                        raise ValidationError(
-                            f"Diagral request validation error (HTTP {status})",
-                            status_code=status,
-                        )
                     # Error pages may be HTML, empty or malformed JSON; the status
-                    # above already chose the exception class.
+                    # alone then chooses the exception class.
                     try:
                         error_data = await response.json()
                     except (aiohttp.ContentTypeError, ValueError):
                         error_data = {}
-                    detail = (
-                        error_data.get("detail")
-                        if isinstance(error_data, dict)
-                        else None
+                    known_detail = self.__known_detail(error_data)
+                    error_class, label = (
+                        (ValidationError, "Diagral request validation error")
+                        if status == 422
+                        else (DiagralAPIError, "Diagral API error")
                     )
-                    # Retain only protocol messages needed by callers. Arbitrary
-                    # server errors can echo credentials or validation inputs.
-                    known_detail = next(
-                        (
-                            message
-                            for message in (
-                                "No anomalies found",
-                                "Subscription already exists",
-                                "No subscription found for",
-                                "There is no subscription for",
-                            )
-                            if isinstance(detail, str) and message in detail
-                        ),
-                        None,
-                    )
-                    error_message = f"Diagral API error (HTTP {status})"
+                    error_message = f"{label} (HTTP {status})"
                     if known_detail:
                         error_message = f"{error_message}: {known_detail}"
-                    raise DiagralAPIError(error_message, status_code=status)
+                    raise error_class(error_message, status_code=status)
                 if status in (204, 205):
                     return ([] if list_body else {}), status
                 try:
@@ -1492,11 +1489,6 @@ class DiagralAPI:
                     "Webhook subscription already exists. Please use the 'update' action to modify it.",
                     status_code=e.status_code,
                 ) from e
-            if "There is no subscription for" in str(e):
-                raise DiagralAPIError(
-                    "No subscription found for the specified serial ID",
-                    status_code=e.status_code,
-                ) from e
             raise
         return Webhook.from_dict(response_data)
 
@@ -1521,7 +1513,8 @@ class DiagralAPI:
         Raises:
             AuthenticationError: If the API key or secret key is missing.
             ConfigurationError: If the client was created without a serial ID.
-            ValidationError: If the webhook URL does not start with http:// or https://.
+            ValidationError: If the webhook URL does not start with http:// or https://,
+                or Diagral refused it after calling it: the message gives the reason.
             DiagralAPIError: If a subscription already exists; use `update_webhook()`.
 
         """
@@ -1554,7 +1547,8 @@ class DiagralAPI:
         Raises:
             AuthenticationError: If the API key or secret key is missing.
             ConfigurationError: If the client was created without a serial ID.
-            ValidationError: If the webhook URL does not start with http:// or https://.
+            ValidationError: If the webhook URL does not start with http:// or https://,
+                or Diagral refused it after calling it: the message gives the reason.
             DiagralAPIError: If no subscription exists yet; use `register_webhook()`.
 
         """
@@ -1572,6 +1566,8 @@ class DiagralAPI:
         Raises:
             AuthenticationError: If the API key or secret key is not provided.
             ConfigurationError: If the client was created without a serial ID.
+            DiagralAPIError: If no subscription exists: its message contains
+                "No subscription found for".
 
         Returns:
             None

@@ -2629,27 +2629,12 @@ async def test_register_webhook_subscription_already_exist(mock_request):
 
 @pytest.mark.asyncio
 @patch("pydiagral.DiagralAPI._request", new_callable=AsyncMock)
-async def test_register_webhook_no_subscription_exist(mock_request):
-    """Test the `register_webhook` method when no subscription exists.
-
-    This test simulates the scenario where the `register_webhook` method is called,
-    but there is no existing subscription for the provided serial ID. It mocks the
-    responses for the login and webhook registration actions to trigger the
-    appropriate error handling.
-
-    Args:
-        mock_request (MagicMock): A mock object to simulate HTTP requests and responses.
-
-    Raises:
-        DiagralAPIError: Expected to be raised when there is no subscription for the given serial ID.
-
-    """
-    mock_request.side_effect = [
-        ({"access_token": FAKE_TOKEN}, 200),  # Response for login
-        DiagralAPIError(
-            "There is no subscription for XXXX", status_code=404
-        ),  # Response for __webhook_action_create_update
-    ]
+async def test_update_webhook_no_subscription_passes_through(mock_request):
+    """Test that update_webhook lets the missing-subscription error through unchanged."""
+    error = DiagralAPIError(
+        "Diagral API error (HTTP 404): No subscription found for", status_code=404
+    )
+    mock_request.side_effect = [error]
     async with DiagralAPI(
         username=USERNAME,
         password=PASSWORD,
@@ -2658,16 +2643,9 @@ async def test_register_webhook_no_subscription_exist(mock_request):
         secret_key=SECRET_KEY,
         pincode=PIN_CODE,
     ) as diagral:
-        await diagral.login()
         with pytest.raises(DiagralAPIError) as caught:
-            await diagral.register_webhook(
-                webhook_url=WEBHOOK_URL,
-                subscribe_to_anomaly=True,
-                subscribe_to_alert=True,
-                subscribe_to_state=True,
-            )
-    assert str(caught.value).startswith("No subscription found for")
-    assert caught.value.status_code == 404
+            await diagral.update_webhook(webhook_url=WEBHOOK_URL)
+    assert caught.value is error
 
 
 @pytest.mark.asyncio
@@ -3514,7 +3492,7 @@ async def test_http_status_determines_error_even_with_non_json_body(
     assert f"(HTTP {status})" in str(caught.value)
     # "service error" would read as an outage for a request Diagral refused.
     assert ("service error" in str(caught.value)) is (status >= 500)
-    if status in (401, 403, 422, 423, 429) or status >= 500:
+    if status in (401, 403, 423, 429) or status >= 500:
         response.json.assert_not_awaited()
 
 
@@ -3747,10 +3725,98 @@ async def test_no_anomalies_and_subscription_conflict_are_preserved(
     install_response(api, 404, {"detail": "No anomalies found for private-serial"})
     assert await api.get_anomalies() == {}
     install_response(
-        api, 400, {"detail": "Subscription already exists for private-serial"}
+        api, 409, {"detail": "Subscription already exists for private-serial"}
     )
-    with pytest.raises(DiagralAPIError, match="subscription already exists"):
+    with pytest.raises(DiagralAPIError, match="subscription already exists") as caught:
         await api.register_webhook("https://example.com/hook", subscribe_to_state=True)
+    assert caught.value.status_code == 409
+    assert "private-serial" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "Webhook endpoint answered 500",
+        "Webhook endpoint did not answer within 3 s",
+        "Webhook endpoint could not be reached",
+        "Webhook host could not be resolved",
+        "Webhook URL must point to a public address",
+        "Webhook URL must use https",
+    ],
+    ids=["non-2xx", "timeout", "unreachable", "dns", "private-address", "http"],
+)
+@pytest.mark.parametrize("action", ["register", "update"])
+async def test_webhook_refusal_keeps_diagral_reason(
+    api: DiagralAPI, action: str, reason: str
+) -> None:
+    """Test that a webhook Diagral could not verify says why, so users can fix it."""
+    install_response(api, 422, {"detail": reason})
+    method = getattr(api, f"{action}_webhook")
+    with pytest.raises(ValidationError) as caught:
+        await method("https://example.com/hook", subscribe_to_state=True)
+    assert str(caught.value) == f"Diagral request validation error (HTTP 422): {reason}"
+    assert caught.value.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "detail",
+    [
+        "Something else about private-serial",
+        [{"loc": ["body", "webhook_url"], "input": "https://private.example/hook"}],
+        None,
+    ],
+    ids=["unknown-text", "fastapi-validation-list", "no-detail"],
+)
+async def test_unknown_validation_detail_is_not_echoed(
+    api: DiagralAPI, detail: Any
+) -> None:
+    """Test that a 422 detail outside the known messages stays out of the error."""
+    install_response(api, 422, {"detail": detail})
+    with pytest.raises(ValidationError) as caught:
+        await api.register_webhook("https://example.com/hook", subscribe_to_state=True)
+    assert str(caught.value) == "Diagral request validation error (HTTP 422)"
+    assert "private" not in str(caught.value)
+
+
+async def test_invalid_serial_keeps_diagral_reason(api: DiagralAPI) -> None:
+    """Test that a serial Diagral refuses says what a serial must look like."""
+    install_response(
+        api, 400, {"detail": "serial_id must be 14 hexadecimal characters."}
+    )
+    with pytest.raises(DiagralAPIError) as caught:
+        await api.get_configuration()
+    assert str(caught.value) == (
+        "Diagral API error (HTTP 400): serial_id must be 14 hexadecimal characters."
+    )
+    assert caught.value.status_code == 400
+
+
+@pytest.mark.parametrize("action", ["update_webhook", "delete_webhook"])
+async def test_missing_subscription_keeps_hass_diagral_signal(
+    api: DiagralAPI, action: str
+) -> None:
+    """Test that PUT and DELETE without a subscription keep "No subscription found for"."""
+    install_response(api, 404, {"detail": "No subscription found for private-serial"})
+    method = getattr(api, action)
+    args = ("https://example.com/hook",) if action == "update_webhook" else ()
+    with pytest.raises(DiagralAPIError) as caught:
+        await method(*args)
+    assert (
+        str(caught.value) == "Diagral API error (HTTP 404): No subscription found for"
+    )
+    assert caught.value.status_code == 404
+
+
+async def test_former_missing_subscription_message_is_not_kept(
+    api: DiagralAPI,
+) -> None:
+    """Test that the message Diagral no longer sends is not treated as a known one."""
+    install_response(
+        api, 400, {"detail": "There is no subscription for private-serial"}
+    )
+    with pytest.raises(DiagralAPIError) as caught:
+        await api.update_webhook("https://example.com/hook")
+    assert str(caught.value) == "Diagral API error (HTTP 400)"
 
 
 @pytest.mark.parametrize(
