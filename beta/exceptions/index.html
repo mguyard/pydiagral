@@ -1485,6 +1485,11 @@ serial or anything the request sent. None for any other answer.</p>
         <p>Raised when Diagral cannot serve the request for now.</p>
 <p>A 5xx answer raises it, and a busy system raises its subclass
 <code>SystemBusyError</code>: both may succeed when retried later.</p>
+<p>When Diagral could not reach the alarm box, <code>detail</code> says why. <code>could not
+establish connection to system</code> comes at once when Diagral knows the box is
+offline. <code>SOAP service temporarily unavailable.</code> came after a 10 s wait during
+the minute or so before Diagral noticed, and may also mean a fault on its own
+side. Any other 5xx has no detail.</p>
 
 
 
@@ -1500,11 +1505,23 @@ serial or anything the request sent. None for any other answer.</p>
 <span class="normal">71</span>
 <span class="normal">72</span>
 <span class="normal">73</span>
-<span class="normal">74</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">ServerError</span><span class="p">(</span><span class="n">DiagralAPIError</span><span class="p">):</span>
+<span class="normal">74</span>
+<span class="normal">75</span>
+<span class="normal">76</span>
+<span class="normal">77</span>
+<span class="normal">78</span>
+<span class="normal">79</span>
+<span class="normal">80</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">ServerError</span><span class="p">(</span><span class="n">DiagralAPIError</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Raised when Diagral cannot serve the request for now.</span>
 
 <span class="sd">    A 5xx answer raises it, and a busy system raises its subclass</span>
 <span class="sd">    `SystemBusyError`: both may succeed when retried later.</span>
+
+<span class="sd">    When Diagral could not reach the alarm box, `detail` says why. `could not</span>
+<span class="sd">    establish connection to system` comes at once when Diagral knows the box is</span>
+<span class="sd">    offline. `SOAP service temporarily unavailable.` came after a 10 s wait during</span>
+<span class="sd">    the minute or so before Diagral noticed, and may also mean a fault on its own</span>
+<span class="sd">    side. Any other 5xx has no detail.</span>
 <span class="sd">    """</span>
 </code></pre></div></td></tr></table></div>
               </details>
@@ -1562,14 +1579,14 @@ this is a <code>ServerError</code>, which code that retries an outage already ca
 
               <details class="mkdocstrings-source">
                 <summary>Source code in <code>src/pydiagral/exceptions.py</code></summary>
-                <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">77</span>
-<span class="normal">78</span>
-<span class="normal">79</span>
-<span class="normal">80</span>
-<span class="normal">81</span>
-<span class="normal">82</span>
-<span class="normal">83</span>
-<span class="normal">84</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">SystemBusyError</span><span class="p">(</span><span class="n">ServerError</span><span class="p">):</span>
+                <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">83</span>
+<span class="normal">84</span>
+<span class="normal">85</span>
+<span class="normal">86</span>
+<span class="normal">87</span>
+<span class="normal">88</span>
+<span class="normal">89</span>
+<span class="normal">90</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">SystemBusyError</span><span class="p">(</span><span class="n">ServerError</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Raised when the system is busy: retry later.</span>
 
 <span class="sd">    Diagral answers 423 when it cannot open a session with the system, during a</span>
@@ -1629,8 +1646,8 @@ this is a <code>ServerError</code>, which code that retries an outage already ca
 
               <details class="mkdocstrings-source">
                 <summary>Source code in <code>src/pydiagral/exceptions.py</code></summary>
-                <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">87</span>
-<span class="normal">88</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">ClientError</span><span class="p">(</span><span class="n">DiagralAPIError</span><span class="p">):</span>
+                <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">93</span>
+<span class="normal">94</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">ClientError</span><span class="p">(</span><span class="n">DiagralAPIError</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Raised when client returns error."""</span>
 </code></pre></div></td></tr></table></div>
               </details>
@@ -1684,8 +1701,8 @@ this is a <code>ServerError</code>, which code that retries an outage already ca
 
               <details class="mkdocstrings-source">
                 <summary>Source code in <code>src/pydiagral/exceptions.py</code></summary>
-                <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">91</span>
-<span class="normal">92</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">APIKeyCreationError</span><span class="p">(</span><span class="n">DiagralAPIError</span><span class="p">):</span>
+                <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">97</span>
+<span class="normal">98</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">APIKeyCreationError</span><span class="p">(</span><span class="n">DiagralAPIError</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Raised when API key creation fails."""</span>
 </code></pre></div></td></tr></table></div>
               </details>
@@ -1739,8 +1756,8 @@ this is a <code>ServerError</code>, which code that retries an outage already ca
 
               <details class="mkdocstrings-source">
                 <summary>Source code in <code>src/pydiagral/exceptions.py</code></summary>
-                <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">95</span>
-<span class="normal">96</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">APIValidationError</span><span class="p">(</span><span class="n">DiagralAPIError</span><span class="p">):</span>
+                <div class="highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">101</span>
+<span class="normal">102</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">APIValidationError</span><span class="p">(</span><span class="n">DiagralAPIError</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Raised when API validation fails."""</span>
 </code></pre></div></td></tr></table></div>
               </details>
