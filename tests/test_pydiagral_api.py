@@ -74,7 +74,7 @@ api_logger.addHandler(handler)
 # Sample configuration data
 USERNAME = "test_email@example.com"
 PASSWORD = "test_password"
-SERIAL_ID = "test_serial_id"
+SERIAL_ID = "0123456789ABCD"
 API_KEY = "test_api_key"
 SECRET_KEY = "test_secret_key"
 PIN_CODE = "1234"
@@ -656,11 +656,48 @@ async def test_calls_needing_serial_id_raise_configuration_error(mock_request, c
         assert request.args[1] == "users/authenticate/login?vendor=DIAGRAL"
 
 
-@pytest.mark.parametrize("serial_id", ["", 123], ids=["empty", "not-a-string"])
+@pytest.mark.parametrize(
+    "serial_id",
+    ["", 123, "test_serial_id", "0123456789ABC", "0123456789ABCDE", "0123456789ABCG"],
+    ids=["empty", "not-a-string", "not-hex", "13-chars", "15-chars", "non-hex-char"],
+)
 def test_invalid_serial_id_is_rejected(serial_id):
-    """Test that a serial_id that is neither None nor a non-empty string is rejected."""
-    with pytest.raises(ConfigurationError, match="serial_id must be"):
+    """Test that a serial that Diagral would refuse is rejected before any call."""
+    with pytest.raises(
+        ConfigurationError, match="serial_id must be 14 hexadecimal characters"
+    ) as caught:
         DiagralAPI(username=USERNAME, password=PASSWORD, serial_id=serial_id)
+    # A serial is an identifier: the message must not repeat it.
+    if serial_id:
+        assert str(serial_id) not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "serial_id",
+    ["0123456789ABCD", "0123456789abcd", " 0123456789aBcD\n"],
+    ids=["upper", "lower", "mixed-with-spaces"],
+)
+async def test_serial_id_is_upper_cased(serial_id: str) -> None:
+    """Test that the serial is sent upper-cased, the form Diagral keys systems on."""
+    api = DiagralAPI(USERNAME, PASSWORD, serial_id, API_KEY, SECRET_KEY)
+    assert api.serial_id == "0123456789ABCD"
+    install_response(api, 200, load_sample("configuration_sample.json"))
+    await api.get_configuration()
+    method, url = api.session.request.call_args.args
+    assert method == "GET"
+    assert url.endswith("/v1/systems/0123456789ABCD/configurations")
+    headers = api.session.request.call_args.kwargs["headers"]
+    expected = hmac.new(
+        SECRET_KEY.encode(),
+        f"{headers['X-TIMESTAMP']}.0123456789ABCD.{API_KEY}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    assert headers["X-HMAC"] == expected
+
+
+def test_serial_id_may_be_omitted() -> None:
+    """Test that a client without serial is still allowed, to list the systems."""
+    assert DiagralAPI(USERNAME, PASSWORD).serial_id is None
 
 
 #######################################
@@ -3441,7 +3478,7 @@ def api() -> DiagralAPI:
     return DiagralAPI(
         "audit@example.com",
         "private-password",
-        "fake-serial",
+        "FACADE00C0FFEE",
         "private-api-key",
         "private-secret-key",
         "1234",
@@ -3555,9 +3592,9 @@ async def test_success_rejects_malformed_json(api: DiagralAPI) -> None:
 
 async def test_list_body_accepts_a_json_list(api: DiagralAPI) -> None:
     """Test that a request expecting a list returns the list Diagral sent."""
-    install_response(api, 200, [{"serial_id": "fake-serial"}])
+    install_response(api, 200, [{"serial_id": "FACADE00C0FFEE"}])
     assert await api._request("GET", "users/systems", list_body=True) == (  # noqa: SLF001
-        [{"serial_id": "fake-serial"}],
+        [{"serial_id": "FACADE00C0FFEE"}],
         200,
     )
 
@@ -3905,7 +3942,7 @@ async def test_get_webhook_preserves_missing_subscription_without_private_detail
     api.session.request.assert_called_once()
     method, url = api.session.request.call_args.args
     assert method == "GET"
-    assert url.endswith("/webhooks/fake-serial/subscription")
+    assert url.endswith("/webhooks/FACADE00C0FFEE/subscription")
 
 
 @pytest.mark.asyncio
@@ -3923,9 +3960,9 @@ async def test_secrets_do_not_appear_in_debug_logs_or_error_messages(
     with pytest.raises(DiagralAPIError) as caught:
         await api._request(  # noqa: SLF001
             "DELETE",
-            "users/systems/fake-serial/api_keys/private-url-key",
+            "users/systems/FACADE00C0FFEE/api_keys/private-url-key",
             headers={"X-PIN-CODE": "1234", "Authorization": "private-bearer-token"},
-            log_endpoint=f"users/systems/fake-serial/api_keys/{REDACTED}",
+            log_endpoint=f"users/systems/FACADE00C0FFEE/api_keys/{REDACTED}",
         )
     output = caplog.text + str(caught.value)
     for secret in (
@@ -3952,19 +3989,21 @@ async def test_webhook_callback_url_is_redacted(
     callback_url = "https://example.com/api/webhook/private-callback-token"
     install_response(api, 200, {})
     await api._request(  # noqa: SLF001
-        "POST", "webhooks/fake-serial/subscription", json={"webhook_url": callback_url}
+        "POST",
+        "webhooks/FACADE00C0FFEE/subscription",
+        json={"webhook_url": callback_url},
     )
     assert callback_url not in caplog.text
     assert "private-callback-token" not in caplog.text
     assert f"https://example.com/{REDACTED}" in caplog.text
     assert f"webhooks/{REDACTED}/subscription" in caplog.text
-    assert "fake-serial" not in caplog.text
+    assert "FACADE00C0FFEE" not in caplog.text
 
 
 @pytest.mark.asyncio
 async def test_ephemeral_keys_are_cleared_after_success() -> None:
     """Remove deleted temporary keys from both the result and client memory."""
-    api = DiagralAPI("audit@example.com", "password", "serial", pincode="1234")
+    api = DiagralAPI("audit@example.com", "password", SERIAL_ID, pincode="1234")
     api.session = SimpleNamespace(closed=False)
     with patch.object(
         api,
@@ -3992,7 +4031,7 @@ async def test_ephemeral_cleanup_preserves_original_connection_failure(
     cleanup_error: DiagralAPIError | None,
 ) -> None:
     """Attempt temporary-key deletion without masking the failed status read."""
-    api = DiagralAPI("audit@example.com", "password", "serial", pincode="1234")
+    api = DiagralAPI("audit@example.com", "password", SERIAL_ID, pincode="1234")
     api.session = SimpleNamespace(closed=False)
     original_error = ServerError("status unavailable", 503)
     with (
@@ -4025,7 +4064,7 @@ async def test_try_connection_reports_a_rejected_pin_on_a_created_key(
     ephemeral: bool,
 ) -> None:
     """Test that a rejected PIN reaches the caller and the created key is deleted."""
-    api = DiagralAPI("audit@example.com", "password", "serial", pincode="1234")
+    api = DiagralAPI("audit@example.com", "password", SERIAL_ID, pincode="1234")
     api.session = SimpleNamespace(closed=False)
     rejected = PinCodeError(
         "Diagral rejected the PIN code (HTTP 401)", 401, detail="Invalid PIN code"
@@ -4066,7 +4105,7 @@ async def test_try_connection_keeps_other_authentication_errors(
 ) -> None:
     """Test that a refusal the PIN cannot be singled out for stays an `AuthenticationError`."""
     keys = {"apikey": "key", "secret_key": "secret"} if keys_given else {}
-    api = DiagralAPI("audit@example.com", "password", "serial", pincode="1234", **keys)
+    api = DiagralAPI("audit@example.com", "password", SERIAL_ID, pincode="1234", **keys)
     api.session = SimpleNamespace(closed=False)
     responses: list = (
         [error]
@@ -4131,7 +4170,7 @@ async def test_transport_exception_traceback_does_not_expose_private_url(
 def notification() -> dict[str, Any]:
     """Supply the required notification fields with no optional objects."""
     return {
-        "transmitter_id": "fake-serial",
+        "transmitter_id": "FACADE00C0FFEE",
         "alarm_code": "3401",
         "date_time": "2026-10-22T10:00:00Z",
     }

@@ -3,6 +3,9 @@
 BASE_URL = "https://appv3.tt-monitor.com/emerald"
 API_VERSION = "v1"
 
+# A serial ID as Diagral accepts it on every route; it keys systems upper-cased.
+SERIAL_ID_PATTERN = r"[0-9A-Fa-f]{14}"
+
 # Brands sharing the Emerald cloud, as the login endpoint names them.
 VENDORS = ("DIAGRAL", "DAITEM", "EDAITEM", "LOGISTYALMA", "DISTRIBUTION")
 DEFAULT_VENDOR = "DIAGRAL"

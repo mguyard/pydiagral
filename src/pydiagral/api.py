@@ -31,6 +31,7 @@ from .constants import (
     MAX_CLOCK_ROUND_TRIP,
     PIN_REJECTED_DETAIL,
     REDACTED,
+    SERIAL_ID_PATTERN,
     SYSTEM_BUSY_STATUSES,
     VENDORS,
 )
@@ -121,9 +122,10 @@ class DiagralAPI:
         Args:
             username (str): The email address for Diagral API authentication.
             password (str): The password for Diagral API authentication.
-            serial_id (str | None, optional): The serial ID of the Diagral system. Defaults to
-                None, which only `login()`, `get_systems()` and `ping()` accept: list the
-                account's serials with `get_systems()`, then create the client with one.
+            serial_id (str | None, optional): The serial ID of the Diagral system: 14
+                hexadecimal characters, kept upper-cased. Defaults to None, which only
+                `login()`, `get_systems()` and `ping()` accept: list the account's serials
+                with `get_systems()`, then create the client with one.
             apikey (str | None, optional): The API key for additional authentication. Defaults to None.
             secret_key (str | None, optional): The secret key for additional authentication. Defaults to None.
             pincode (str | None, optional): The PIN code for the Diagral system. Defaults to None.
@@ -156,9 +158,16 @@ class DiagralAPI:
             raise ConfigurationError("password must be a non-empty string")
         self.__password: str = password
 
-        # Validate serial_id
-        if serial_id is not None and (not serial_id or not isinstance(serial_id, str)):
-            raise ConfigurationError("serial_id must be a non-empty string or None")
+        # Diagral refuses any other serial with a 400, and a lowercase one used to
+        # create webhook subscriptions attached to no system.
+        if serial_id is not None:
+            if not isinstance(serial_id, str) or not re.fullmatch(
+                SERIAL_ID_PATTERN, serial_id.strip()
+            ):
+                raise ConfigurationError(
+                    "serial_id must be 14 hexadecimal characters, or None"
+                )
+            serial_id = serial_id.strip().upper()
         self.serial_id: str | None = serial_id
 
         # Set apikey and secret_key
