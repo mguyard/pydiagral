@@ -8,6 +8,8 @@ retrieving system status, and controlling various aspects of the alarm system.
 from __future__ import annotations
 
 import copy
+from datetime import UTC
+from email.utils import parsedate_to_datetime
 import logging
 import math
 import re
@@ -21,11 +23,18 @@ from .constants import (
     AUTOMATISM_ACTIONS,
     AUTOMATISM_CANALS,
     BASE_URL,
+    DATE_HEADER_RESOLUTION,
     DEFAULT_REQUEST_TIMEOUT,
     DEFAULT_VENDOR,
     ISSUES_URL,
+    KEPT_ERROR_DETAILS,
+    MAX_CLOCK_ROUND_TRIP,
+    PIN_REJECTED_DETAIL,
     REDACTED,
+    SERIAL_ID_PATTERN,
+    SYSTEM_BUSY_STATUSES,
     VENDORS,
+    WEBHOOK_URL_PATTERN,
 )
 from .exceptions import (
     APIKeyCreationError,
@@ -38,6 +47,7 @@ from .exceptions import (
     PinCodeError,
     ServerError,
     SessionError,
+    SystemBusyError,
     ValidationError,
 )
 from .models import (
@@ -58,6 +68,13 @@ from .models import (
 from .utils import Redacted, generate_hmac_signature, shape
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
+
+# Exception and message of an error status whose body is read; any other raises
+# DiagralAPIError.
+_ERROR_KINDS: dict[int, tuple[type[DiagralAPIError], str]] = {
+    401: (AuthenticationError, "Diagral authentication error"),
+    422: (ValidationError, "Diagral request validation error"),
+}
 
 # Features built from the API documentation alone, each announced only once.
 _ANNOUNCED_UNTESTED: set[str] = set()
@@ -106,9 +123,10 @@ class DiagralAPI:
         Args:
             username (str): The email address for Diagral API authentication.
             password (str): The password for Diagral API authentication.
-            serial_id (str | None, optional): The serial ID of the Diagral system. Defaults to
-                None, which only `login()`, `get_systems()` and `ping()` accept: list the
-                account's serials with `get_systems()`, then create the client with one.
+            serial_id (str | None, optional): The serial ID of the Diagral system: 14
+                hexadecimal characters, kept upper-cased. Defaults to None, which only
+                `login()`, `get_systems()` and `ping()` accept: list the account's serials
+                with `get_systems()`, then create the client with one.
             apikey (str | None, optional): The API key for additional authentication. Defaults to None.
             secret_key (str | None, optional): The secret key for additional authentication. Defaults to None.
             pincode (str | None, optional): The PIN code for the Diagral system. Defaults to None.
@@ -141,9 +159,16 @@ class DiagralAPI:
             raise ConfigurationError("password must be a non-empty string")
         self.__password: str = password
 
-        # Validate serial_id
-        if serial_id is not None and (not serial_id or not isinstance(serial_id, str)):
-            raise ConfigurationError("serial_id must be a non-empty string or None")
+        # Diagral refuses any other serial with a 400, and a lowercase one used to
+        # create webhook subscriptions attached to no system.
+        if serial_id is not None:
+            if not isinstance(serial_id, str) or not re.fullmatch(
+                SERIAL_ID_PATTERN, serial_id.strip()
+            ):
+                raise ConfigurationError(
+                    "serial_id must be 14 hexadecimal characters, or None"
+                )
+            serial_id = serial_id.strip().upper()
         self.serial_id: str | None = serial_id
 
         # Set apikey and secret_key
@@ -180,11 +205,72 @@ class DiagralAPI:
         # Set default values for other attributes
         self.alarm_configuration: AlarmConfiguration | None = None
         self.__response_shapes: dict[str, Any] = {}
+        self.__clock_offset: float | None = None
 
     @property
     def request_timeout(self) -> float:
         """Seconds allowed for each request to the Diagral cloud."""
         return self.__request_timeout
+
+    @property
+    def clock_offset(self) -> float | None:
+        """Seconds the local clock runs ahead of the Diagral cloud's, negative when behind.
+
+        Diagral rejects a signed request whose `X-TIMESTAMP` falls outside a time
+        window its documentation does not size, with the same HTTP 401 as a wrong
+        key, secret or PIN code. A large offset points to that cause.
+
+        It is measured on every response that carries an HTTP `Date` header, signed
+        or not and whatever its status, so it is there after a rejected request too.
+        `ping()` refreshes it without credentials. It compares the middle of the
+        round trip with the middle of the second the header names. The server may
+        set the header anywhere in the round trip, so a response slower than
+        `constants.MAX_CLOCK_ROUND_TRIP` is ignored. Diagral's header may itself lag
+        a second behind, so the offset is accurate to about two seconds.
+
+        Returns:
+            float | None: The last offset measured, or None until a fast enough
+                response with a readable `Date` header arrived.
+
+        """
+        return self.__clock_offset
+
+    @staticmethod
+    def __known_detail(error_data: Any) -> str | None:
+        """Return the part of an error's `detail` that matches a known Diagral message.
+
+        A validation error's `detail` is a list echoing the request, and other
+        details may carry the serial, so only a known message is ever returned.
+        """
+        detail = error_data.get("detail") if isinstance(error_data, dict) else None
+        if not isinstance(detail, str):
+            return None
+        for pattern in KEPT_ERROR_DETAILS:
+            if match := re.search(pattern, detail):
+                return match.group(0)
+        return None
+
+    def __measure_clock(
+        self, date_header: str | None, sent_at: float, round_trip: float
+    ) -> None:
+        """Keep the clock offset a response's `Date` header gives, if it is reliable."""
+        if not date_header:
+            return
+        if round_trip > MAX_CLOCK_ROUND_TRIP:
+            _LOGGER.debug(
+                "Ignoring the Date header of a %.1f s round trip from Diagral",
+                round_trip,
+            )
+            return
+        try:
+            server_time = parsedate_to_datetime(date_header)
+        except (TypeError, ValueError, IndexError):
+            _LOGGER.debug("Ignoring an unreadable Date header from Diagral")
+            return
+        if server_time.tzinfo is None:
+            server_time = server_time.replace(tzinfo=UTC)
+        server_middle = server_time.timestamp() + DATE_HEADER_RESOLUTION / 2
+        self.__clock_offset = sent_at + round_trip / 2 - server_middle
 
     @property
     def __serial(self) -> str:
@@ -277,9 +363,11 @@ class DiagralAPI:
             SessionError: If the session is not initialized or is closed.
             DiagralAPIError: If the request results in a 400 status code or other API errors.
             AuthenticationError: If the request results in a 401 or 403 status code.
+            PinCodeError: If Diagral answers 401 because the PIN code is wrong.
             ValidationError: If the request results in a 422 status code or a successful
                 response is not a JSON object.
             ServerError: If the request results in a 5xx status code.
+            SystemBusyError: If the system is busy (423 or 429): retry later.
             ClientError: If there is a network error or timeout.
 
         """
@@ -303,6 +391,8 @@ class DiagralAPI:
             Redacted(kwargs.get("json", {})),
         )
 
+        sent_at = time.time()
+        sent_monotonic = time.monotonic()
         try:
             async with self.session.request(
                 method,
@@ -313,10 +403,16 @@ class DiagralAPI:
                 ),
                 **kwargs,
             ) as response:
+                # Monotonic, so a clock step during the request cannot skew the middle.
+                self.__measure_clock(
+                    response.headers.get("Date"),
+                    sent_at,
+                    time.monotonic() - sent_monotonic,
+                )
                 status = response.status
                 _LOGGER.debug("Received Diagral HTTP status %s", status)
                 if status >= 400:
-                    if status in (401, 403):
+                    if status == 403:
                         raise AuthenticationError(
                             f"Diagral authentication error (HTTP {status})",
                             status_code=status,
@@ -325,41 +421,33 @@ class DiagralAPI:
                         raise ServerError(
                             f"Diagral service error (HTTP {status})", status_code=status
                         )
-                    if status == 422:
-                        raise ValidationError(
-                            f"Diagral request validation error (HTTP {status})",
+                    if status in SYSTEM_BUSY_STATUSES:
+                        raise SystemBusyError(
+                            f"Diagral system busy, retry later (HTTP {status})",
                             status_code=status,
                         )
                     # Error pages may be HTML, empty or malformed JSON; the status
-                    # above already chose the exception class.
+                    # alone then chooses the exception class.
                     try:
                         error_data = await response.json()
                     except (aiohttp.ContentTypeError, ValueError):
                         error_data = {}
-                    detail = (
-                        error_data.get("detail")
-                        if isinstance(error_data, dict)
-                        else None
+                    known_detail = self.__known_detail(error_data)
+                    if status == 401 and known_detail == PIN_REJECTED_DETAIL:
+                        raise PinCodeError(
+                            f"Diagral rejected the PIN code (HTTP {status})",
+                            status_code=status,
+                            detail=known_detail,
+                        )
+                    error_class, label = _ERROR_KINDS.get(
+                        status, (DiagralAPIError, "Diagral API error")
                     )
-                    # Retain only protocol messages needed by callers. Arbitrary
-                    # server errors can echo credentials or validation inputs.
-                    known_detail = next(
-                        (
-                            message
-                            for message in (
-                                "No anomalies found",
-                                "Subscription already exists",
-                                "No subscription found for",
-                                "There is no subscription for",
-                            )
-                            if isinstance(detail, str) and message in detail
-                        ),
-                        None,
-                    )
-                    error_message = f"Diagral API error (HTTP {status})"
+                    error_message = f"{label} (HTTP {status})"
                     if known_detail:
                         error_message = f"{error_message}: {known_detail}"
-                    raise DiagralAPIError(error_message, status_code=status)
+                    raise error_class(
+                        error_message, status_code=status, detail=known_detail
+                    )
                 if status in (204, 205):
                     return ([] if list_body else {}), status
                 try:
@@ -617,9 +705,7 @@ class DiagralAPI:
             SessionError: If the session is not initialized or is closed.
             DiagralAPIError: If the request results in a 400 status code or other API errors.
             AuthenticationError: If authentication fails or request results in a 401 or 403 status code.
-            PinCodeError: If the client was created without API keys and Diagral refuses
-                the PIN code. With API keys given, a wrong PIN raises AuthenticationError,
-                as a wrong key does.
+            PinCodeError: If Diagral refuses the PIN code.
             ValidationError: If the request results in a 422 status code.
             ServerError: If the request results in a 500 or 503 status code.
             ClientError: If there is a network error.
@@ -643,7 +729,7 @@ class DiagralAPI:
         # Retrieve system status to validate connection
         try:
             await self.get_system_status()
-        except DiagralAPIError as err:
+        except DiagralAPIError:
             # If connection fails, clean up keys
             if not api_keys_provided:
                 try:
@@ -652,12 +738,6 @@ class DiagralAPI:
                     _LOGGER.warning(
                         "Unable to clean up temporary API key after connection failure"
                     )
-                # The key was just created and validated: the PIN is the only
-                # credential this call adds.
-                if isinstance(err, AuthenticationError) and err.status_code == 401:
-                    raise PinCodeError(
-                        "Diagral rejected the PIN code (HTTP 401)", status_code=401
-                    ) from err
             raise
 
         # If connection is successful, clean up temporary keys if requested (ephemeral)
@@ -691,6 +771,8 @@ class DiagralAPI:
 
     async def ping(self) -> Ping:
         """Check that the Diagral cloud answers. No credential is needed.
+
+        It also refreshes `clock_offset`.
 
         Returns:
             Ping: The status the cloud reports.
@@ -1398,10 +1480,9 @@ class DiagralAPI:
             _LOGGER.warning("No subscriptions selected, skipping webhook registration")
             return None
 
-        if not re.match(r"^https?://", webhook_url):
-            raise ValidationError(
-                "Invalid webhook URL. Must start with http:// or https://"
-            )
+        # Notifications carry the serial and user names: never in clear text.
+        if not re.match(WEBHOOK_URL_PATTERN, webhook_url):
+            raise ValidationError("Invalid webhook URL. Must start with https://")
 
         _HEADERS = self.__hmac_headers(f"{action} webhook")
         data = {
@@ -1423,11 +1504,7 @@ class DiagralAPI:
                 raise DiagralAPIError(
                     "Webhook subscription already exists. Please use the 'update' action to modify it.",
                     status_code=e.status_code,
-                ) from e
-            if "There is no subscription for" in str(e):
-                raise DiagralAPIError(
-                    "No subscription found for the specified serial ID",
-                    status_code=e.status_code,
+                    detail=e.detail,
                 ) from e
             raise
         return Webhook.from_dict(response_data)
@@ -1453,7 +1530,8 @@ class DiagralAPI:
         Raises:
             AuthenticationError: If the API key or secret key is missing.
             ConfigurationError: If the client was created without a serial ID.
-            ValidationError: If the webhook URL does not start with http:// or https://.
+            ValidationError: If the webhook URL does not start with https://, or
+                Diagral refused it after calling it: `detail` gives the reason.
             DiagralAPIError: If a subscription already exists; use `update_webhook()`.
 
         """
@@ -1486,7 +1564,8 @@ class DiagralAPI:
         Raises:
             AuthenticationError: If the API key or secret key is missing.
             ConfigurationError: If the client was created without a serial ID.
-            ValidationError: If the webhook URL does not start with http:// or https://.
+            ValidationError: If the webhook URL does not start with https://, or
+                Diagral refused it after calling it: `detail` gives the reason.
             DiagralAPIError: If no subscription exists yet; use `register_webhook()`.
 
         """
@@ -1504,6 +1583,8 @@ class DiagralAPI:
         Raises:
             AuthenticationError: If the API key or secret key is not provided.
             ConfigurationError: If the client was created without a serial ID.
+            DiagralAPIError: If no subscription exists: its message contains
+                "No subscription found for".
 
         Returns:
             None

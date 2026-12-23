@@ -1,3 +1,27 @@
+# [2.0.0-beta.5](https://github.com/mguyard/pydiagral/compare/v2.0.0-beta.4...v2.0.0-beta.5) (2026-12-23)
+
+
+### Bug Fixes
+
+* **api:** 🐛 Keep Diagral's reason when it refuses a webhook or serial ([7366ae8](https://github.com/mguyard/pydiagral/commit/7366ae8cba33d36a7da547ca9f6518425437b8b3))
+* **api:** 🐛 Raise `SystemBusyError` when the system is busy ([996bea7](https://github.com/mguyard/pydiagral/commit/996bea741f2b70384ae26901536cd036b3f2e0df))
+* **api:** 🐛 Require https for webhook URLs ([9ccd682](https://github.com/mguyard/pydiagral/commit/9ccd68210103fafea778f20c992e028d8150e980))
+* **api:** 🐛 Validate the serial ID and send it upper-cased ([b51965e](https://github.com/mguyard/pydiagral/commit/b51965ef871bb787bf9e937e2c66c1894383666b)), closes [#32](https://github.com/mguyard/pydiagral/issues/32)
+
+
+### Features
+
+* **api:** ✨ Raise `PinCodeError` when Diagral reports a wrong PIN ([78769e8](https://github.com/mguyard/pydiagral/commit/78769e89a8d9a8474094e6072bbf90fb9ea57fbe))
+* **exceptions:** ✨ Expose Diagral's known message as `detail` ([9398d1a](https://github.com/mguyard/pydiagral/commit/9398d1a398b5dceafbddcc9ff2c135dbd3b99d5e))
+* **models:** ✨ Recognise Diagral's webhook verification call ([05b3012](https://github.com/mguyard/pydiagral/commit/05b301279aa7b1f8fe07bef890c6424055f254a8))
+
+# [2.0.0-beta.4](https://github.com/mguyard/pydiagral/compare/v2.0.0-beta.3...v2.0.0-beta.4) (2026-12-22)
+
+
+### Features
+
+* **api:** ✨ Measure the clock offset from Diagral's `Date` header ([e4d6f72](https://github.com/mguyard/pydiagral/commit/e4d6f72851bbf6853fc1e42ea0e5e8d3062612d2))
+
 # [2.0.0-beta.3](https://github.com/mguyard/pydiagral/compare/v2.0.0-beta.2...v2.0.0-beta.3) (2026-10-25)
 
 
