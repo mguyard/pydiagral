@@ -55,6 +55,7 @@ from .models import (
     Anomalies,
     ApiKeys,
     ApiKeyWithSecret,
+    ConnectionState,
     DeviceList,
     LoginResponse,
     Ping,
@@ -753,11 +754,12 @@ class DiagralAPI:
         """Return the shape of the last response each read received, for diagnostics.
 
         The reads are `get_configuration()`, `get_system_details()`,
-        `get_system_status()`, `get_anomalies()`, `get_automatism_rudes()` and
-        `get_webhook()`; a read not called yet is absent. A shape keeps the keys and
-        replaces any text a user could have typed, as `pydiagral.utils.shape()`
-        describes, so it can be shared in a bug report. It is kept before the
-        response is parsed, so it is there even when parsing fails.
+        `get_system_status()`, `get_anomalies()`, `get_automatism_rudes()`,
+        `get_connection_state()` and `get_webhook()`; a read not called yet is
+        absent. A shape keeps the keys and replaces any text a user could have
+        typed, as `pydiagral.utils.shape()` describes, so it can be shared in a bug
+        report. It is kept before the response is parsed, so it is there even when
+        parsing fails.
 
         Returns:
             dict[str, Any]: A copy of the shapes, keyed by method name.
@@ -943,6 +945,27 @@ class DiagralAPI:
             "Successfully retrieved system details: %s", Redacted(response_data)
         )
         return SystemDetails.from_dict(response_data)
+
+    async def get_connection_state(self) -> ConnectionState:
+        """Check whether the alarm box is connected to the Diagral cloud.
+
+        It needs no PIN code, and Diagral answers it even while another command
+        runs on the same system.
+
+        Returns:
+            ConnectionState: Whether the box is reachable.
+
+        Raises:
+            AuthenticationError: If the API key or the secret key is missing.
+            ConfigurationError: If the client was created without a serial ID.
+
+        """
+        _HEADERS = self.__hmac_headers("get connection state")
+        response_data, *_ = await self._request(
+            "GET", f"systems/{self.__serial}/connection_state", headers=_HEADERS
+        )
+        self.__keep_shape("get_connection_state", response_data)
+        return ConnectionState.from_dict(response_data)
 
     async def get_system_status(self) -> SystemStatus:
         """Asynchronously retrieves the system status.

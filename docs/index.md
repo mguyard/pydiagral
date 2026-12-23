@@ -38,6 +38,7 @@ The `DiagralAPI` class offers the following functionalities:
 
   - Obtain system details
   - Retrieve the current system status
+  - Check whether the alarm box is connected to the Diagral cloud (no PIN code needed)
   - Check that the Diagral cloud answers (health check, no credential needed)
   - Manage webhooks
   - Manage anomalies
