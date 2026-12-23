@@ -38,7 +38,12 @@ from pydiagral import (
     api as api_module,
     models,
 )
-from pydiagral.constants import ISSUES_URL, MAX_UNEXPECTED_DATA, REDACTED
+from pydiagral.constants import (
+    ISSUES_URL,
+    MAX_UNEXPECTED_DATA,
+    REDACTED,
+    WEBHOOK_VERIFICATION_EVENT,
+)
 from pydiagral.models import (
     AlarmConfiguration,
     Anomalies,
@@ -4615,6 +4620,58 @@ def unreported_fields(monkeypatch: pytest.MonkeyPatch) -> None:
     """Forget which fields were already reported, so each test sees its warning."""
     monkeypatch.setattr(models, "_REPORTED_FIELDS", set())
     monkeypatch.setattr(models, "_UNEXPECTED_DATA", {})
+
+
+VERIFICATION_CALL = {
+    "event": "webhook.verification",
+    "transmitter_id": "FACADE00C0FFEE",
+}
+
+
+def test_verification_event_constant_matches_diagral() -> None:
+    """Test that the constant names the event Diagral sends to check a webhook URL."""
+    assert WEBHOOK_VERIFICATION_EVENT == "webhook.verification"
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (VERIFICATION_CALL, True),
+        ({"event": "webhook.verification"}, True),
+        ({"event": "other"}, False),
+        ({"transmitter_id": "FACADE00C0FFEE", "alarm_code": "1130"}, False),
+        ({"event": ["webhook.verification"]}, False),
+        (None, False),
+        ([VERIFICATION_CALL], False),
+        ("webhook.verification", False),
+    ],
+    ids=[
+        "verification",
+        "without-transmitter",
+        "other-event",
+        "notification",
+        "event-not-text",
+        "none",
+        "list",
+        "text",
+    ],
+)
+def test_is_verification_recognises_only_the_test_call(
+    unreported_fields: None, payload: Any, expected: bool
+) -> None:
+    """Test that the test call is recognised, anything else is not, and nothing is recorded."""
+    assert WebHookNotification.is_verification(payload) is expected
+    assert models.unexpected_data() == []
+
+
+def test_from_dict_refuses_the_verification_call_without_recording_it(
+    unreported_fields: None,
+) -> None:
+    """Test that parsing the test call fails clearly and leaves the diagnostics alone."""
+    with pytest.raises(ModelValidationError, match="verification call") as caught:
+        WebHookNotification.from_dict(VERIFICATION_CALL)
+    assert "FACADE00C0FFEE" not in str(caught.value)
+    assert models.unexpected_data() == []
 
 
 @pytest.mark.parametrize(

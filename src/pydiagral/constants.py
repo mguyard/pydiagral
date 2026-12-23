@@ -9,6 +9,10 @@ SERIAL_ID_PATTERN = r"[0-9A-Fa-f]{14}"
 # A webhook URL pydiagral sends to Diagral: https only, the scheme in any case.
 WEBHOOK_URL_PATTERN = r"(?i)https://"
 
+# The `event` of the call Diagral sends to a webhook URL before saving a
+# subscription; the endpoint must answer it with any 2xx status within 3 seconds.
+WEBHOOK_VERIFICATION_EVENT = "webhook.verification"
+
 # Brands sharing the Emerald cloud, as the login endpoint names them.
 VENDORS = ("DIAGRAL", "DAITEM", "EDAITEM", "LOGISTYALMA", "DISTRIBUTION")
 DEFAULT_VENDOR = "DIAGRAL"
