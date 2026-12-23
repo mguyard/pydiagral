@@ -3492,7 +3492,7 @@ async def test_http_status_determines_error_even_with_non_json_body(
     assert f"(HTTP {status})" in str(caught.value)
     # "service error" would read as an outage for a request Diagral refused.
     assert ("service error" in str(caught.value)) is (status >= 500)
-    if status in (401, 403, 423, 429) or status >= 500:
+    if status in (403, 423, 429) or status >= 500:
         response.json.assert_not_awaited()
 
 
@@ -3758,6 +3758,39 @@ async def test_unknown_or_missing_detail_is_none(
     assert caught.value.detail is None
 
 
+async def test_rejected_pin_raises_pin_code_error(api: DiagralAPI) -> None:
+    """Test that Diagral's "Invalid PIN code" raises PinCodeError on any call."""
+    install_response(api, 401, {"detail": "Invalid PIN code"})
+    with pytest.raises(PinCodeError) as caught:
+        await api.get_system_status()
+    assert str(caught.value) == "Diagral rejected the PIN code (HTTP 401)"
+    assert caught.value.status_code == 401
+    assert caught.value.detail == "Invalid PIN code"
+
+
+@pytest.mark.parametrize(
+    ("detail", "kept"),
+    [
+        ("Invalid API key for this system", "Invalid API key for this system"),
+        ("Timestamp is too old or invalid", "Timestamp is too old or invalid"),
+        ("Authentication failed. Please provide valid credentials.", None),
+        (None, None),
+    ],
+    ids=["key-lost-access", "timestamp", "generic", "no-detail"],
+)
+async def test_other_401_stays_an_authentication_error(
+    api: DiagralAPI, detail: str | None, kept: str | None
+) -> None:
+    """Test that a 401 other than the PIN is not reported as a PIN error."""
+    install_response(api, 401, {"detail": detail})
+    with pytest.raises(AuthenticationError) as caught:
+        await api.get_system_status()
+    assert type(caught.value) is AuthenticationError
+    assert caught.value.detail == kept
+    expected = "Diagral authentication error (HTTP 401)"
+    assert str(caught.value) == (f"{expected}: {kept}" if kept else expected)
+
+
 @pytest.mark.parametrize(
     "reason",
     [
@@ -3991,10 +4024,12 @@ async def test_ephemeral_cleanup_preserves_original_connection_failure(
 async def test_try_connection_reports_a_rejected_pin_on_a_created_key(
     ephemeral: bool,
 ) -> None:
-    """Test that a 401 on the status read after creating the key raises `PinCodeError`."""
+    """Test that a rejected PIN reaches the caller and the created key is deleted."""
     api = DiagralAPI("audit@example.com", "password", "serial", pincode="1234")
     api.session = SimpleNamespace(closed=False)
-    rejected = AuthenticationError("Diagral authentication error (HTTP 401)", 401)
+    rejected = PinCodeError(
+        "Diagral rejected the PIN code (HTTP 401)", 401, detail="Invalid PIN code"
+    )
     with (
         patch.object(
             api,
@@ -4009,11 +4044,10 @@ async def test_try_connection_reports_a_rejected_pin_on_a_created_key(
                 ]
             ),
         ) as request,
-        pytest.raises(PinCodeError, match="PIN code") as caught,
+        pytest.raises(PinCodeError) as caught,
     ):
         await api.try_connection(ephemeral=ephemeral)
-    assert caught.value.status_code == 401
-    assert caught.value.__cause__ is rejected
+    assert caught.value is rejected
     assert request.call_args.args[0] == "DELETE"
     assert api._DiagralAPI__apikey is None  # noqa: SLF001 - the key is not handed over.
 
@@ -4022,9 +4056,10 @@ async def test_try_connection_reports_a_rejected_pin_on_a_created_key(
     ("keys_given", "error"),
     [
         (True, AuthenticationError("Diagral authentication error (HTTP 401)", 401)),
+        (False, AuthenticationError("Diagral authentication error (HTTP 401)", 401)),
         (False, AuthenticationError("Diagral authentication error (HTTP 403)", 403)),
     ],
-    ids=["given-keys-401", "created-key-403"],
+    ids=["given-keys-401", "created-key-401", "created-key-403"],
 )
 async def test_try_connection_keeps_other_authentication_errors(
     keys_given: bool, error: AuthenticationError

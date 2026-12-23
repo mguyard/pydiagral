@@ -272,6 +272,7 @@ python try_pydiagral.py status --debug 2> debug.log
 | `DIAGRAL_USERNAME and DIAGRAL_PASSWORD are required` | `.env` is missing, not next to the script, or does not set them |
 | `DIAGRAL_SERIAL_ID is required for these scenarios` | Set it, or run `systems` to find it |
 | `!! status failed: PIN code required to …` | Set `DIAGRAL_PIN_CODE` |
+| `!! status failed: Diagral rejected the PIN code (HTTP 401)` | `DIAGRAL_PIN_CODE` is not a code of the alarm: check it |
 | `error: unknown scenario` | A typo in a scenario name: `--help` lists them |
 | `Diagral request timed out` | Diagral did not answer within `--timeout`, 30 seconds by default. Its answers can be slow, which is why hass-diagral allows 60 seconds or more: run the scenario again with `--timeout 60`. The time printed after each scenario shows which ones are slow |
 | `A webhook subscription already exists` | See [One subscription per box](#testing-webhooks) |

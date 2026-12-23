@@ -30,6 +30,10 @@ KEPT_ERROR_DETAILS = (
     r"Subscription already exists",
     r"No subscription found for",
     r"serial_id must be 14 hexadecimal characters\.",
+    # Why Diagral refused a signed request (401).
+    r"Invalid PIN code",
+    r"Invalid API key for this system",
+    r"Timestamp is too old or invalid",
     # Why Diagral refused a webhook URL, after calling it to check it.
     r"Webhook endpoint answered \d{3}",
     r"Webhook endpoint did not answer within \d+ s",
@@ -38,6 +42,9 @@ KEPT_ERROR_DETAILS = (
     r"Webhook URL must point to a public address",
     r"Webhook URL must use https",
 )
+
+# The 401 detail that singles out a wrong PIN code among refused credentials.
+PIN_REJECTED_DETAIL = "Invalid PIN code"
 
 # HTTP statuses of a busy system: 423 when Diagral cannot open a session with it,
 # 429 while another command or a configuration refresh runs on it.

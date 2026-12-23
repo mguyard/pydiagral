@@ -29,6 +29,7 @@ from .constants import (
     ISSUES_URL,
     KEPT_ERROR_DETAILS,
     MAX_CLOCK_ROUND_TRIP,
+    PIN_REJECTED_DETAIL,
     REDACTED,
     SYSTEM_BUSY_STATUSES,
     VENDORS,
@@ -65,6 +66,13 @@ from .models import (
 from .utils import Redacted, generate_hmac_signature, shape
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
+
+# Exception and message of an error status whose body is read; any other raises
+# DiagralAPIError.
+_ERROR_KINDS: dict[int, tuple[type[DiagralAPIError], str]] = {
+    401: (AuthenticationError, "Diagral authentication error"),
+    422: (ValidationError, "Diagral request validation error"),
+}
 
 # Features built from the API documentation alone, each announced only once.
 _ANNOUNCED_UNTESTED: set[str] = set()
@@ -345,6 +353,7 @@ class DiagralAPI:
             SessionError: If the session is not initialized or is closed.
             DiagralAPIError: If the request results in a 400 status code or other API errors.
             AuthenticationError: If the request results in a 401 or 403 status code.
+            PinCodeError: If Diagral answers 401 because the PIN code is wrong.
             ValidationError: If the request results in a 422 status code or a successful
                 response is not a JSON object.
             ServerError: If the request results in a 5xx status code.
@@ -393,7 +402,7 @@ class DiagralAPI:
                 status = response.status
                 _LOGGER.debug("Received Diagral HTTP status %s", status)
                 if status >= 400:
-                    if status in (401, 403):
+                    if status == 403:
                         raise AuthenticationError(
                             f"Diagral authentication error (HTTP {status})",
                             status_code=status,
@@ -414,10 +423,14 @@ class DiagralAPI:
                     except (aiohttp.ContentTypeError, ValueError):
                         error_data = {}
                     known_detail = self.__known_detail(error_data)
-                    error_class, label = (
-                        (ValidationError, "Diagral request validation error")
-                        if status == 422
-                        else (DiagralAPIError, "Diagral API error")
+                    if status == 401 and known_detail == PIN_REJECTED_DETAIL:
+                        raise PinCodeError(
+                            f"Diagral rejected the PIN code (HTTP {status})",
+                            status_code=status,
+                            detail=known_detail,
+                        )
+                    error_class, label = _ERROR_KINDS.get(
+                        status, (DiagralAPIError, "Diagral API error")
                     )
                     error_message = f"{label} (HTTP {status})"
                     if known_detail:
@@ -682,9 +695,7 @@ class DiagralAPI:
             SessionError: If the session is not initialized or is closed.
             DiagralAPIError: If the request results in a 400 status code or other API errors.
             AuthenticationError: If authentication fails or request results in a 401 or 403 status code.
-            PinCodeError: If the client was created without API keys and Diagral refuses
-                the PIN code. With API keys given, a wrong PIN raises AuthenticationError,
-                as a wrong key does.
+            PinCodeError: If Diagral refuses the PIN code.
             ValidationError: If the request results in a 422 status code.
             ServerError: If the request results in a 500 or 503 status code.
             ClientError: If there is a network error.
@@ -708,7 +719,7 @@ class DiagralAPI:
         # Retrieve system status to validate connection
         try:
             await self.get_system_status()
-        except DiagralAPIError as err:
+        except DiagralAPIError:
             # If connection fails, clean up keys
             if not api_keys_provided:
                 try:
@@ -717,12 +728,6 @@ class DiagralAPI:
                     _LOGGER.warning(
                         "Unable to clean up temporary API key after connection failure"
                     )
-                # The key was just created and validated: the PIN is the only
-                # credential this call adds.
-                if isinstance(err, AuthenticationError) and err.status_code == 401:
-                    raise PinCodeError(
-                        "Diagral rejected the PIN code (HTTP 401)", status_code=401
-                    ) from err
             raise
 
         # If connection is successful, clean up temporary keys if requested (ephemeral)
