@@ -15,6 +15,7 @@ from .exceptions import (
     PinCodeError,
     ServerError,
     SessionError,
+    SystemBusyError,
     ValidationError,
 )
 from .models import ApiKeyWithSecret
@@ -29,6 +30,7 @@ __all__ = [
     "ModelValidationError",
     "SessionError",
     "ServerError",
+    "SystemBusyError",
     "ApiKeyWithSecret",
     "ClientError",
     "APIKeyCreationError",

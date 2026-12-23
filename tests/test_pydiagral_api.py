@@ -25,6 +25,7 @@ from pydiagral.exceptions import (
     PinCodeError,
     ServerError,
     SessionError,
+    SystemBusyError,
 )
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
@@ -37,7 +38,12 @@ from pydiagral import (
     api as api_module,
     models,
 )
-from pydiagral.constants import ISSUES_URL, MAX_UNEXPECTED_DATA, REDACTED
+from pydiagral.constants import (
+    ISSUES_URL,
+    MAX_UNEXPECTED_DATA,
+    REDACTED,
+    WEBHOOK_VERIFICATION_EVENT,
+)
 from pydiagral.models import (
     AlarmConfiguration,
     Anomalies,
@@ -73,7 +79,7 @@ api_logger.addHandler(handler)
 # Sample configuration data
 USERNAME = "test_email@example.com"
 PASSWORD = "test_password"
-SERIAL_ID = "test_serial_id"
+SERIAL_ID = "0123456789ABCD"
 API_KEY = "test_api_key"
 SECRET_KEY = "test_secret_key"
 PIN_CODE = "1234"
@@ -655,11 +661,48 @@ async def test_calls_needing_serial_id_raise_configuration_error(mock_request, c
         assert request.args[1] == "users/authenticate/login?vendor=DIAGRAL"
 
 
-@pytest.mark.parametrize("serial_id", ["", 123], ids=["empty", "not-a-string"])
+@pytest.mark.parametrize(
+    "serial_id",
+    ["", 123, "test_serial_id", "0123456789ABC", "0123456789ABCDE", "0123456789ABCG"],
+    ids=["empty", "not-a-string", "not-hex", "13-chars", "15-chars", "non-hex-char"],
+)
 def test_invalid_serial_id_is_rejected(serial_id):
-    """Test that a serial_id that is neither None nor a non-empty string is rejected."""
-    with pytest.raises(ConfigurationError, match="serial_id must be"):
+    """Test that a serial that Diagral would refuse is rejected before any call."""
+    with pytest.raises(
+        ConfigurationError, match="serial_id must be 14 hexadecimal characters"
+    ) as caught:
         DiagralAPI(username=USERNAME, password=PASSWORD, serial_id=serial_id)
+    # A serial is an identifier: the message must not repeat it.
+    if serial_id:
+        assert str(serial_id) not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "serial_id",
+    ["0123456789ABCD", "0123456789abcd", " 0123456789aBcD\n"],
+    ids=["upper", "lower", "mixed-with-spaces"],
+)
+async def test_serial_id_is_upper_cased(serial_id: str) -> None:
+    """Test that the serial is sent upper-cased, the form Diagral keys systems on."""
+    api = DiagralAPI(USERNAME, PASSWORD, serial_id, API_KEY, SECRET_KEY)
+    assert api.serial_id == "0123456789ABCD"
+    install_response(api, 200, load_sample("configuration_sample.json"))
+    await api.get_configuration()
+    method, url = api.session.request.call_args.args
+    assert method == "GET"
+    assert url.endswith("/v1/systems/0123456789ABCD/configurations")
+    headers = api.session.request.call_args.kwargs["headers"]
+    expected = hmac.new(
+        SECRET_KEY.encode(),
+        f"{headers['X-TIMESTAMP']}.0123456789ABCD.{API_KEY}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    assert headers["X-HMAC"] == expected
+
+
+def test_serial_id_may_be_omitted() -> None:
+    """Test that a client without serial is still allowed, to list the systems."""
+    assert DiagralAPI(USERNAME, PASSWORD).serial_id is None
 
 
 #######################################
@@ -2628,27 +2671,12 @@ async def test_register_webhook_subscription_already_exist(mock_request):
 
 @pytest.mark.asyncio
 @patch("pydiagral.DiagralAPI._request", new_callable=AsyncMock)
-async def test_register_webhook_no_subscription_exist(mock_request):
-    """Test the `register_webhook` method when no subscription exists.
-
-    This test simulates the scenario where the `register_webhook` method is called,
-    but there is no existing subscription for the provided serial ID. It mocks the
-    responses for the login and webhook registration actions to trigger the
-    appropriate error handling.
-
-    Args:
-        mock_request (MagicMock): A mock object to simulate HTTP requests and responses.
-
-    Raises:
-        DiagralAPIError: Expected to be raised when there is no subscription for the given serial ID.
-
-    """
-    mock_request.side_effect = [
-        ({"access_token": FAKE_TOKEN}, 200),  # Response for login
-        DiagralAPIError(
-            "There is no subscription for XXXX", status_code=404
-        ),  # Response for __webhook_action_create_update
-    ]
+async def test_update_webhook_no_subscription_passes_through(mock_request):
+    """Test that update_webhook lets the missing-subscription error through unchanged."""
+    error = DiagralAPIError(
+        "Diagral API error (HTTP 404): No subscription found for", status_code=404
+    )
+    mock_request.side_effect = [error]
     async with DiagralAPI(
         username=USERNAME,
         password=PASSWORD,
@@ -2657,16 +2685,9 @@ async def test_register_webhook_no_subscription_exist(mock_request):
         secret_key=SECRET_KEY,
         pincode=PIN_CODE,
     ) as diagral:
-        await diagral.login()
         with pytest.raises(DiagralAPIError) as caught:
-            await diagral.register_webhook(
-                webhook_url=WEBHOOK_URL,
-                subscribe_to_anomaly=True,
-                subscribe_to_alert=True,
-                subscribe_to_state=True,
-            )
-    assert str(caught.value).startswith("No subscription found for")
-    assert caught.value.status_code == 404
+            await diagral.update_webhook(webhook_url=WEBHOOK_URL)
+    assert caught.value is error
 
 
 @pytest.mark.asyncio
@@ -3462,7 +3483,7 @@ def api() -> DiagralAPI:
     return DiagralAPI(
         "audit@example.com",
         "private-password",
-        "fake-serial",
+        "FACADE00C0FFEE",
         "private-api-key",
         "private-secret-key",
         "1234",
@@ -3495,7 +3516,8 @@ def install_response(
         (504, ServerError),
         (400, DiagralAPIError),
         (404, DiagralAPIError),
-        (429, DiagralAPIError),
+        (423, SystemBusyError),
+        (429, SystemBusyError),
     ],
 )
 async def test_http_status_determines_error_even_with_non_json_body(
@@ -3512,8 +3534,33 @@ async def test_http_status_determines_error_even_with_non_json_body(
     assert f"(HTTP {status})" in str(caught.value)
     # "service error" would read as an outage for a request Diagral refused.
     assert ("service error" in str(caught.value)) is (status >= 500)
-    if status in (401, 403, 422) or status >= 500:
+    if status in (403, 423, 429) or status >= 500:
         response.json.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("status", "detail"),
+    [(423, "System is busy, retry later."), (429, "Too many requests")],
+    ids=["busy", "command-in-progress"],
+)
+async def test_busy_system_is_a_retryable_server_error(
+    api: DiagralAPI, status: int, detail: str
+) -> None:
+    """Test that a busy system raises SystemBusyError, which callers retry as a ServerError."""
+    install_response(api, status, {"detail": detail})
+    with pytest.raises(ServerError) as caught:
+        await api.get_system_status()
+    assert type(caught.value) is SystemBusyError
+    assert caught.value.status_code == status
+    assert str(caught.value) == f"Diagral system busy, retry later (HTTP {status})"
+
+
+def test_system_busy_error_is_exported_by_the_package() -> None:
+    """Test that SystemBusyError can be imported from the package root."""
+    import pydiagral  # noqa: PLC0415
+
+    assert pydiagral.SystemBusyError is SystemBusyError
+    assert "SystemBusyError" in pydiagral.__all__
 
 
 @pytest.mark.asyncio
@@ -3550,9 +3597,9 @@ async def test_success_rejects_malformed_json(api: DiagralAPI) -> None:
 
 async def test_list_body_accepts_a_json_list(api: DiagralAPI) -> None:
     """Test that a request expecting a list returns the list Diagral sent."""
-    install_response(api, 200, [{"serial_id": "fake-serial"}])
+    install_response(api, 200, [{"serial_id": "FACADE00C0FFEE"}])
     assert await api._request("GET", "users/systems", list_body=True) == (  # noqa: SLF001
-        [{"serial_id": "fake-serial"}],
+        [{"serial_id": "FACADE00C0FFEE"}],
         200,
     )
 
@@ -3720,10 +3767,197 @@ async def test_no_anomalies_and_subscription_conflict_are_preserved(
     install_response(api, 404, {"detail": "No anomalies found for private-serial"})
     assert await api.get_anomalies() == {}
     install_response(
-        api, 400, {"detail": "Subscription already exists for private-serial"}
+        api, 409, {"detail": "Subscription already exists for private-serial"}
     )
-    with pytest.raises(DiagralAPIError, match="subscription already exists"):
+    with pytest.raises(DiagralAPIError, match="subscription already exists") as caught:
         await api.register_webhook("https://example.com/hook", subscribe_to_state=True)
+    assert caught.value.status_code == 409
+    assert caught.value.detail == "Subscription already exists"
+    assert "private-serial" not in str(caught.value)
+
+
+def test_diagral_api_error_detail_defaults_to_none() -> None:
+    """Test that an error raised without a Diagral detail reports none."""
+    error = DiagralAPIError("Diagral API error (HTTP 400)", 400)
+    assert error.detail is None
+    assert DiagralAPIError("x", detail="No anomalies found").detail == (
+        "No anomalies found"
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [(400, {"detail": "Unknown about private-serial"}), (404, "not json")],
+    ids=["unknown-detail", "non-object-body"],
+)
+async def test_unknown_or_missing_detail_is_none(
+    api: DiagralAPI, status: int, body: Any
+) -> None:
+    """Test that `detail` is None when Diagral sent no known message."""
+    install_response(api, status, body)
+    with pytest.raises(DiagralAPIError) as caught:
+        await api.get_configuration()
+    assert caught.value.detail is None
+
+
+async def test_rejected_pin_raises_pin_code_error(api: DiagralAPI) -> None:
+    """Test that Diagral's "Invalid PIN code" raises PinCodeError on any call."""
+    install_response(api, 401, {"detail": "Invalid PIN code"})
+    with pytest.raises(PinCodeError) as caught:
+        await api.get_system_status()
+    assert str(caught.value) == "Diagral rejected the PIN code (HTTP 401)"
+    assert caught.value.status_code == 401
+    assert caught.value.detail == "Invalid PIN code"
+
+
+@pytest.mark.parametrize(
+    ("detail", "kept"),
+    [
+        ("Invalid API key for this system", "Invalid API key for this system"),
+        ("Timestamp is too old or invalid", "Timestamp is too old or invalid"),
+        ("Authentication failed. Please provide valid credentials.", None),
+        (None, None),
+    ],
+    ids=["key-lost-access", "timestamp", "generic", "no-detail"],
+)
+async def test_other_401_stays_an_authentication_error(
+    api: DiagralAPI, detail: str | None, kept: str | None
+) -> None:
+    """Test that a 401 other than the PIN is not reported as a PIN error."""
+    install_response(api, 401, {"detail": detail})
+    with pytest.raises(AuthenticationError) as caught:
+        await api.get_system_status()
+    assert type(caught.value) is AuthenticationError
+    assert caught.value.detail == kept
+    expected = "Diagral authentication error (HTTP 401)"
+    assert str(caught.value) == (f"{expected}: {kept}" if kept else expected)
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://hook.example.com/webhook", "ftp://hook.example.com", "hook.example.com"],
+    ids=["http", "ftp", "no-scheme"],
+)
+@pytest.mark.parametrize("action", ["register", "update"])
+async def test_webhook_url_must_use_https(
+    api: DiagralAPI, action: str, url: str
+) -> None:
+    """Test that a webhook URL without https is refused before anything is sent."""
+    install_response(api, 200, {})
+    method = getattr(api, f"{action}_webhook")
+    with pytest.raises(ValidationError) as caught:
+        await method(url, subscribe_to_state=True)
+    assert str(caught.value) == "Invalid webhook URL. Must start with https://"
+    assert "hook.example.com" not in str(caught.value)
+    api.session.request.assert_not_called()
+
+
+async def test_webhook_url_scheme_is_case_insensitive(api: DiagralAPI) -> None:
+    """Test that an upper-case https scheme is accepted, as URL schemes are."""
+    install_response(
+        api,
+        201,
+        {
+            "transmitter_id": "FACADE00C0FFEE",
+            "webhook_url": "HTTPS://hook.example.com/webhook",
+            "subscriptions": {"anomaly": False, "alert": False, "state": True},
+        },
+    )
+    webhook = await api.register_webhook(
+        "HTTPS://hook.example.com/webhook", subscribe_to_state=True
+    )
+    assert webhook is not None
+    api.session.request.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "Webhook endpoint answered 500",
+        "Webhook endpoint did not answer within 3 s",
+        "Webhook endpoint could not be reached",
+        "Webhook host could not be resolved",
+        "Webhook URL must point to a public address",
+        "Webhook URL must use https",
+    ],
+    ids=["non-2xx", "timeout", "unreachable", "dns", "private-address", "http"],
+)
+@pytest.mark.parametrize("action", ["register", "update"])
+async def test_webhook_refusal_keeps_diagral_reason(
+    api: DiagralAPI, action: str, reason: str
+) -> None:
+    """Test that a webhook Diagral could not verify says why, so users can fix it."""
+    install_response(api, 422, {"detail": reason})
+    method = getattr(api, f"{action}_webhook")
+    with pytest.raises(ValidationError) as caught:
+        await method("https://example.com/hook", subscribe_to_state=True)
+    assert str(caught.value) == f"Diagral request validation error (HTTP 422): {reason}"
+    assert caught.value.status_code == 422
+    assert caught.value.detail == reason
+
+
+@pytest.mark.parametrize(
+    "detail",
+    [
+        "Something else about private-serial",
+        [{"loc": ["body", "webhook_url"], "input": "https://private.example/hook"}],
+        None,
+    ],
+    ids=["unknown-text", "fastapi-validation-list", "no-detail"],
+)
+async def test_unknown_validation_detail_is_not_echoed(
+    api: DiagralAPI, detail: Any
+) -> None:
+    """Test that a 422 detail outside the known messages stays out of the error."""
+    install_response(api, 422, {"detail": detail})
+    with pytest.raises(ValidationError) as caught:
+        await api.register_webhook("https://example.com/hook", subscribe_to_state=True)
+    assert str(caught.value) == "Diagral request validation error (HTTP 422)"
+    assert caught.value.detail is None
+    assert "private" not in str(caught.value)
+
+
+async def test_invalid_serial_keeps_diagral_reason(api: DiagralAPI) -> None:
+    """Test that a serial Diagral refuses says what a serial must look like."""
+    install_response(
+        api, 400, {"detail": "serial_id must be 14 hexadecimal characters."}
+    )
+    with pytest.raises(DiagralAPIError) as caught:
+        await api.get_configuration()
+    assert str(caught.value) == (
+        "Diagral API error (HTTP 400): serial_id must be 14 hexadecimal characters."
+    )
+    assert caught.value.status_code == 400
+    assert caught.value.detail == "serial_id must be 14 hexadecimal characters."
+
+
+@pytest.mark.parametrize("action", ["update_webhook", "delete_webhook"])
+async def test_missing_subscription_keeps_hass_diagral_signal(
+    api: DiagralAPI, action: str
+) -> None:
+    """Test that PUT and DELETE without a subscription keep "No subscription found for"."""
+    install_response(api, 404, {"detail": "No subscription found for private-serial"})
+    method = getattr(api, action)
+    args = ("https://example.com/hook",) if action == "update_webhook" else ()
+    with pytest.raises(DiagralAPIError) as caught:
+        await method(*args)
+    assert (
+        str(caught.value) == "Diagral API error (HTTP 404): No subscription found for"
+    )
+    assert caught.value.status_code == 404
+    assert caught.value.detail == "No subscription found for"
+
+
+async def test_former_missing_subscription_message_is_not_kept(
+    api: DiagralAPI,
+) -> None:
+    """Test that the message Diagral no longer sends is not treated as a known one."""
+    install_response(
+        api, 400, {"detail": "There is no subscription for private-serial"}
+    )
+    with pytest.raises(DiagralAPIError) as caught:
+        await api.update_webhook("https://example.com/hook")
+    assert str(caught.value) == "Diagral API error (HTTP 400)"
 
 
 @pytest.mark.parametrize(
@@ -3750,7 +3984,7 @@ async def test_get_webhook_preserves_missing_subscription_without_private_detail
     api.session.request.assert_called_once()
     method, url = api.session.request.call_args.args
     assert method == "GET"
-    assert url.endswith("/webhooks/fake-serial/subscription")
+    assert url.endswith("/webhooks/FACADE00C0FFEE/subscription")
 
 
 @pytest.mark.asyncio
@@ -3768,9 +4002,9 @@ async def test_secrets_do_not_appear_in_debug_logs_or_error_messages(
     with pytest.raises(DiagralAPIError) as caught:
         await api._request(  # noqa: SLF001
             "DELETE",
-            "users/systems/fake-serial/api_keys/private-url-key",
+            "users/systems/FACADE00C0FFEE/api_keys/private-url-key",
             headers={"X-PIN-CODE": "1234", "Authorization": "private-bearer-token"},
-            log_endpoint=f"users/systems/fake-serial/api_keys/{REDACTED}",
+            log_endpoint=f"users/systems/FACADE00C0FFEE/api_keys/{REDACTED}",
         )
     output = caplog.text + str(caught.value)
     for secret in (
@@ -3797,19 +4031,21 @@ async def test_webhook_callback_url_is_redacted(
     callback_url = "https://example.com/api/webhook/private-callback-token"
     install_response(api, 200, {})
     await api._request(  # noqa: SLF001
-        "POST", "webhooks/fake-serial/subscription", json={"webhook_url": callback_url}
+        "POST",
+        "webhooks/FACADE00C0FFEE/subscription",
+        json={"webhook_url": callback_url},
     )
     assert callback_url not in caplog.text
     assert "private-callback-token" not in caplog.text
     assert f"https://example.com/{REDACTED}" in caplog.text
     assert f"webhooks/{REDACTED}/subscription" in caplog.text
-    assert "fake-serial" not in caplog.text
+    assert "FACADE00C0FFEE" not in caplog.text
 
 
 @pytest.mark.asyncio
 async def test_ephemeral_keys_are_cleared_after_success() -> None:
     """Remove deleted temporary keys from both the result and client memory."""
-    api = DiagralAPI("audit@example.com", "password", "serial", pincode="1234")
+    api = DiagralAPI("audit@example.com", "password", SERIAL_ID, pincode="1234")
     api.session = SimpleNamespace(closed=False)
     with patch.object(
         api,
@@ -3837,7 +4073,7 @@ async def test_ephemeral_cleanup_preserves_original_connection_failure(
     cleanup_error: DiagralAPIError | None,
 ) -> None:
     """Attempt temporary-key deletion without masking the failed status read."""
-    api = DiagralAPI("audit@example.com", "password", "serial", pincode="1234")
+    api = DiagralAPI("audit@example.com", "password", SERIAL_ID, pincode="1234")
     api.session = SimpleNamespace(closed=False)
     original_error = ServerError("status unavailable", 503)
     with (
@@ -3869,10 +4105,12 @@ async def test_ephemeral_cleanup_preserves_original_connection_failure(
 async def test_try_connection_reports_a_rejected_pin_on_a_created_key(
     ephemeral: bool,
 ) -> None:
-    """Test that a 401 on the status read after creating the key raises `PinCodeError`."""
-    api = DiagralAPI("audit@example.com", "password", "serial", pincode="1234")
+    """Test that a rejected PIN reaches the caller and the created key is deleted."""
+    api = DiagralAPI("audit@example.com", "password", SERIAL_ID, pincode="1234")
     api.session = SimpleNamespace(closed=False)
-    rejected = AuthenticationError("Diagral authentication error (HTTP 401)", 401)
+    rejected = PinCodeError(
+        "Diagral rejected the PIN code (HTTP 401)", 401, detail="Invalid PIN code"
+    )
     with (
         patch.object(
             api,
@@ -3887,11 +4125,10 @@ async def test_try_connection_reports_a_rejected_pin_on_a_created_key(
                 ]
             ),
         ) as request,
-        pytest.raises(PinCodeError, match="PIN code") as caught,
+        pytest.raises(PinCodeError) as caught,
     ):
         await api.try_connection(ephemeral=ephemeral)
-    assert caught.value.status_code == 401
-    assert caught.value.__cause__ is rejected
+    assert caught.value is rejected
     assert request.call_args.args[0] == "DELETE"
     assert api._DiagralAPI__apikey is None  # noqa: SLF001 - the key is not handed over.
 
@@ -3900,16 +4137,17 @@ async def test_try_connection_reports_a_rejected_pin_on_a_created_key(
     ("keys_given", "error"),
     [
         (True, AuthenticationError("Diagral authentication error (HTTP 401)", 401)),
+        (False, AuthenticationError("Diagral authentication error (HTTP 401)", 401)),
         (False, AuthenticationError("Diagral authentication error (HTTP 403)", 403)),
     ],
-    ids=["given-keys-401", "created-key-403"],
+    ids=["given-keys-401", "created-key-401", "created-key-403"],
 )
 async def test_try_connection_keeps_other_authentication_errors(
     keys_given: bool, error: AuthenticationError
 ) -> None:
     """Test that a refusal the PIN cannot be singled out for stays an `AuthenticationError`."""
     keys = {"apikey": "key", "secret_key": "secret"} if keys_given else {}
-    api = DiagralAPI("audit@example.com", "password", "serial", pincode="1234", **keys)
+    api = DiagralAPI("audit@example.com", "password", SERIAL_ID, pincode="1234", **keys)
     api.session = SimpleNamespace(closed=False)
     responses: list = (
         [error]
@@ -3974,7 +4212,7 @@ async def test_transport_exception_traceback_does_not_expose_private_url(
 def notification() -> dict[str, Any]:
     """Supply the required notification fields with no optional objects."""
     return {
-        "transmitter_id": "fake-serial",
+        "transmitter_id": "FACADE00C0FFEE",
         "alarm_code": "3401",
         "date_time": "2026-10-22T10:00:00Z",
     }
@@ -4382,6 +4620,58 @@ def unreported_fields(monkeypatch: pytest.MonkeyPatch) -> None:
     """Forget which fields were already reported, so each test sees its warning."""
     monkeypatch.setattr(models, "_REPORTED_FIELDS", set())
     monkeypatch.setattr(models, "_UNEXPECTED_DATA", {})
+
+
+VERIFICATION_CALL = {
+    "event": "webhook.verification",
+    "transmitter_id": "FACADE00C0FFEE",
+}
+
+
+def test_verification_event_constant_matches_diagral() -> None:
+    """Test that the constant names the event Diagral sends to check a webhook URL."""
+    assert WEBHOOK_VERIFICATION_EVENT == "webhook.verification"
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (VERIFICATION_CALL, True),
+        ({"event": "webhook.verification"}, True),
+        ({"event": "other"}, False),
+        ({"transmitter_id": "FACADE00C0FFEE", "alarm_code": "1130"}, False),
+        ({"event": ["webhook.verification"]}, False),
+        (None, False),
+        ([VERIFICATION_CALL], False),
+        ("webhook.verification", False),
+    ],
+    ids=[
+        "verification",
+        "without-transmitter",
+        "other-event",
+        "notification",
+        "event-not-text",
+        "none",
+        "list",
+        "text",
+    ],
+)
+def test_is_verification_recognises_only_the_test_call(
+    unreported_fields: None, payload: Any, expected: bool
+) -> None:
+    """Test that the test call is recognised, anything else is not, and nothing is recorded."""
+    assert WebHookNotification.is_verification(payload) is expected
+    assert models.unexpected_data() == []
+
+
+def test_from_dict_refuses_the_verification_call_without_recording_it(
+    unreported_fields: None,
+) -> None:
+    """Test that parsing the test call fails clearly and leaves the diagnostics alone."""
+    with pytest.raises(ModelValidationError, match="verification call") as caught:
+        WebHookNotification.from_dict(VERIFICATION_CALL)
+    assert "FACADE00C0FFEE" not in str(caught.value)
+    assert models.unexpected_data() == []
 
 
 @pytest.mark.parametrize(

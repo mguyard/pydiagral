@@ -125,7 +125,7 @@ Every scenario, option and message is explained in the **guide to try_pydiagral.
 
 | Option | Default | Purpose |
 |---|---|---|
-| `serial_id` | `None` | The box to talk to. Only `login()`, `get_systems()` and `ping()` work without it |
+| `serial_id` | `None` | The box to talk to: its 14 hexadecimal characters, in any case. Only `login()`, `get_systems()` and `ping()` work without it |
 | `apikey`, `secret_key` | `None` | An existing API key, instead of creating one with `set_apikey()` |
 | `pincode` | `None` | The alarm PIN code, needed to read the system status and details, to arm or disarm, and to run an action |
 | `request_timeout` | `30` | Deadline of each request, in seconds |
