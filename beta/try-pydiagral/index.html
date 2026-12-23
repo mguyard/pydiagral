@@ -1229,7 +1229,7 @@ python try_pydiagral.py --help           # every scenario and option
 <tr>
 <td><code>--public-url URL</code></td>
 <td>found alone in Codespaces</td>
-<td>The public URL of your tunnel to that port</td>
+<td>The public <code>https://</code> URL of your tunnel to that port: Diagral refuses any other</td>
 </tr>
 <tr>
 <td><code>--debug</code></td>
@@ -1337,6 +1337,10 @@ uv run try_pydiagral.py webhook-listen --public-url https://….trycloudflare.co
 <tr>
 <td><code>!! status failed: PIN code required to …</code></td>
 <td>Set <code>DIAGRAL_PIN_CODE</code></td>
+</tr>
+<tr>
+<td><code>!! status failed: Diagral rejected the PIN code (HTTP 401)</code></td>
+<td><code>DIAGRAL_PIN_CODE</code> is not a code of the alarm: check it</td>
 </tr>
 <tr>
 <td><code>error: unknown scenario</code></td>
