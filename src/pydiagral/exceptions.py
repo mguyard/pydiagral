@@ -71,6 +71,12 @@ class ServerError(DiagralAPIError):
 
     A 5xx answer raises it, and a busy system raises its subclass
     `SystemBusyError`: both may succeed when retried later.
+
+    When Diagral could not reach the alarm box, `detail` says why. `could not
+    establish connection to system` comes at once when Diagral knows the box is
+    offline. `SOAP service temporarily unavailable.` came after a 10 s wait during
+    the minute or so before Diagral noticed, and may also mean a fault on its own
+    side. Any other 5xx has no detail.
     """
 
 

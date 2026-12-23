@@ -51,6 +51,9 @@ KEPT_ERROR_DETAILS = (
     r"Webhook host could not be resolved",
     r"Webhook URL must point to a public address",
     r"Webhook URL must use https",
+    # Why Diagral could not reach the alarm box (5xx): offline, or not answering yet.
+    r"could not establish connection to system",
+    r"SOAP service temporarily unavailable\.",
 )
 
 # The 401 detail that singles out a wrong PIN code among refused credentials.

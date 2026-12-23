@@ -48,13 +48,13 @@ Changelog = "https://github.com/mguyard/pydiagral/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = [
-    "mypy==2.4.0",
+    "mypy==2.4.1",
     "python-dotenv",
     "pytest",
     "pytest-asyncio",
     "pytest-cov",
     "pytest-html",
-    "ruff==0.17.2",
+    "ruff==0.17.6",
 ]
 
 [tool.hatch.build.targets.wheel]

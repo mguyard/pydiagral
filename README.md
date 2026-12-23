@@ -61,7 +61,7 @@ It powers [**hass-diagral**](https://github.com/mguyard/hass-diagral), the Home 
 |:---:|---|---|
 | 🔐 | **Authentication** | Log in with username and password · create, validate and delete API keys · list the systems of the account and their API keys, to discover the serial IDs |
 | ⚙️ | **Configuration** | Retrieve the alarm configuration |
-| 📊 | **System information** | Read the system details and current status · check that the Diagral cloud answers (health check, no credential needed) · manage webhooks · manage anomalies |
+| 📊 | **System information** | Read the system details and current status · check whether the alarm box is connected to the cloud (no PIN code needed) · check that the Diagral cloud answers (health check, no credential needed) · manage webhooks · manage anomalies |
 | 🛡️ | **Control** | Arm or disarm the system, globally or partially · list automatism rules and run their actions |
 | 🩺 | **Diagnostics** | List what Diagral sent that the models did not expect (`pydiagral.models.unexpected_data()`) · describe the structure of the last response of each read (`DiagralAPI.response_shapes()`) — both without any value the user entered |
 

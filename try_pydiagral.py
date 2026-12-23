@@ -402,6 +402,13 @@ async def systems(api: DiagralAPI, options: Options) -> None:
         print(f"System {system.serial_id}: {len(system.api_keys)} API key(s)")
 
 
+@scenario("online", "Show whether the alarm box is connected to the cloud")
+async def online(api: DiagralAPI, options: Options) -> None:
+    """Show whether the alarm box is connected to the Diagral cloud."""
+    state = await api.get_connection_state()
+    print(f"Box connected: {state.connected}")
+
+
 @scenario("configuration", "Show the alarm name, its groups and its device count")
 async def configuration(api: DiagralAPI, options: Options) -> None:
     """Show the alarm name, its groups and how many devices it has."""
