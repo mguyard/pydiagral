@@ -3829,6 +3829,43 @@ async def test_other_401_stays_an_authentication_error(
 
 
 @pytest.mark.parametrize(
+    "url",
+    ["http://hook.example.com/webhook", "ftp://hook.example.com", "hook.example.com"],
+    ids=["http", "ftp", "no-scheme"],
+)
+@pytest.mark.parametrize("action", ["register", "update"])
+async def test_webhook_url_must_use_https(
+    api: DiagralAPI, action: str, url: str
+) -> None:
+    """Test that a webhook URL without https is refused before anything is sent."""
+    install_response(api, 200, {})
+    method = getattr(api, f"{action}_webhook")
+    with pytest.raises(ValidationError) as caught:
+        await method(url, subscribe_to_state=True)
+    assert str(caught.value) == "Invalid webhook URL. Must start with https://"
+    assert "hook.example.com" not in str(caught.value)
+    api.session.request.assert_not_called()
+
+
+async def test_webhook_url_scheme_is_case_insensitive(api: DiagralAPI) -> None:
+    """Test that an upper-case https scheme is accepted, as URL schemes are."""
+    install_response(
+        api,
+        201,
+        {
+            "transmitter_id": "FACADE00C0FFEE",
+            "webhook_url": "HTTPS://hook.example.com/webhook",
+            "subscriptions": {"anomaly": False, "alert": False, "state": True},
+        },
+    )
+    webhook = await api.register_webhook(
+        "HTTPS://hook.example.com/webhook", subscribe_to_state=True
+    )
+    assert webhook is not None
+    api.session.request.assert_called_once()
+
+
+@pytest.mark.parametrize(
     "reason",
     [
         "Webhook endpoint answered 500",

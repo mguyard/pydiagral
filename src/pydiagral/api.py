@@ -34,6 +34,7 @@ from .constants import (
     SERIAL_ID_PATTERN,
     SYSTEM_BUSY_STATUSES,
     VENDORS,
+    WEBHOOK_URL_PATTERN,
 )
 from .exceptions import (
     APIKeyCreationError,
@@ -1479,10 +1480,9 @@ class DiagralAPI:
             _LOGGER.warning("No subscriptions selected, skipping webhook registration")
             return None
 
-        if not re.match(r"^https?://", webhook_url):
-            raise ValidationError(
-                "Invalid webhook URL. Must start with http:// or https://"
-            )
+        # Notifications carry the serial and user names: never in clear text.
+        if not re.match(WEBHOOK_URL_PATTERN, webhook_url):
+            raise ValidationError("Invalid webhook URL. Must start with https://")
 
         _HEADERS = self.__hmac_headers(f"{action} webhook")
         data = {
@@ -1530,8 +1530,8 @@ class DiagralAPI:
         Raises:
             AuthenticationError: If the API key or secret key is missing.
             ConfigurationError: If the client was created without a serial ID.
-            ValidationError: If the webhook URL does not start with http:// or https://,
-                or Diagral refused it after calling it: the message gives the reason.
+            ValidationError: If the webhook URL does not start with https://, or
+                Diagral refused it after calling it: `detail` gives the reason.
             DiagralAPIError: If a subscription already exists; use `update_webhook()`.
 
         """
@@ -1564,8 +1564,8 @@ class DiagralAPI:
         Raises:
             AuthenticationError: If the API key or secret key is missing.
             ConfigurationError: If the client was created without a serial ID.
-            ValidationError: If the webhook URL does not start with http:// or https://,
-                or Diagral refused it after calling it: the message gives the reason.
+            ValidationError: If the webhook URL does not start with https://, or
+                Diagral refused it after calling it: `detail` gives the reason.
             DiagralAPIError: If no subscription exists yet; use `register_webhook()`.
 
         """

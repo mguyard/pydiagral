@@ -171,7 +171,7 @@ The scenarios that arm **always disarm at the end**: after the wait, and when th
 | `--trigger {none,presence,arm}` | `none` | What `webhook-listen` does to provoke a notification |
 | `--listen-for SECONDS` | `120` | How long `webhook-listen` listens |
 | `--port PORT` | `8080` | The local port `webhook-listen` listens on |
-| `--public-url URL` | found alone in Codespaces | The public URL of your tunnel to that port |
+| `--public-url URL` | found alone in Codespaces | The public `https://` URL of your tunnel to that port: Diagral refuses any other |
 | `--debug` | off | Logs every request and answer — see [Debug log](#debug-log) |
 
 ## Testing webhooks

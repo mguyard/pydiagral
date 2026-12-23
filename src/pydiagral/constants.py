@@ -6,6 +6,9 @@ API_VERSION = "v1"
 # A serial ID as Diagral accepts it on every route; it keys systems upper-cased.
 SERIAL_ID_PATTERN = r"[0-9A-Fa-f]{14}"
 
+# A webhook URL pydiagral sends to Diagral: https only, the scheme in any case.
+WEBHOOK_URL_PATTERN = r"(?i)https://"
+
 # Brands sharing the Emerald cloud, as the login endpoint names them.
 VENDORS = ("DIAGRAL", "DAITEM", "EDAITEM", "LOGISTYALMA", "DISTRIBUTION")
 DEFAULT_VENDOR = "DIAGRAL"
