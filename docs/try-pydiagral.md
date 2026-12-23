@@ -133,6 +133,7 @@ A good first run is `ping systems`: it only needs the username and password, che
 |---|---|
 | `ping` | Whether the Diagral cloud answers. Needs no API key |
 | `systems` | The serial ID of each system of your account, and how many API keys each has. Needs no serial ID |
+| `online` | Whether the alarm box is connected to the Diagral cloud. Needs no PIN code |
 | `configuration` | The alarm name, its groups, and how many devices of each type it has |
 | `devices` | Every device of the alarm, by type, with its index and label |
 | `details` | The box model, firmware version and mode. Needs the PIN code |

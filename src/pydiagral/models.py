@@ -562,6 +562,23 @@ class Ping(CamelCaseModel):
     status: str
 
 
+@dataclass
+class ConnectionState(CamelCaseModel):
+    """Whether the alarm box is connected to the Diagral cloud.
+
+    Attributes:
+        connected (bool): True when the box is reachable, False when it is offline.
+
+    Examples:
+        >>> state = ConnectionState(connected=False)
+        >>> print(state.connected)
+        False
+
+    """
+
+    connected: bool
+
+
 #####################################
 # Data models for alarm configuration
 #####################################

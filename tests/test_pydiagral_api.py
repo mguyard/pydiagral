@@ -53,6 +53,7 @@ from pydiagral.models import (
     ApiKeyWithSecret,
     Cameras,
     CentralInformation,
+    ConnectionState,
     DeviceList,
     FirmwareModel,
     Group,
@@ -2408,6 +2409,83 @@ async def test_get_automatism_rudes_announces_automatisms_as_untested(
     assert len(notices) == (1 if announced else 0)
 
 
+@pytest.mark.parametrize("connected", [True, False], ids=["connected", "offline"])
+async def test_get_connection_state(connected: bool) -> None:
+    """Test that the connection state is read with a signed request, without the PIN code."""
+    diagral = _signed_client()
+    with patch.object(
+        diagral, "_request", new=AsyncMock(return_value=({"connected": connected}, 200))
+    ) as request:
+        state = await diagral.get_connection_state()
+
+    assert isinstance(state, ConnectionState)
+    assert state.connected is connected
+    method, endpoint = request.call_args.args
+    assert (method, endpoint) == ("GET", f"systems/{SERIAL_ID}/connection_state")
+    headers = request.call_args.kwargs["headers"]
+    assert {"X-HMAC", "X-TIMESTAMP", "X-APIKEY"} <= headers.keys()
+    assert "X-PIN-CODE" not in headers
+
+
+async def test_get_connection_state_without_pincode() -> None:
+    """Test that the connection state needs no PIN code."""
+    diagral = DiagralAPI(
+        username=USERNAME,
+        password=PASSWORD,
+        serial_id=SERIAL_ID,
+        apikey=API_KEY,
+        secret_key=SECRET_KEY,
+    )
+    diagral.session = SimpleNamespace(closed=False)
+    with patch.object(
+        diagral, "_request", new=AsyncMock(return_value=({"connected": True}, 200))
+    ):
+        state = await diagral.get_connection_state()
+
+    assert state.connected is True
+
+
+async def test_get_connection_state_without_apikey() -> None:
+    """Test that a missing API key is refused before any request."""
+    diagral = DiagralAPI(username=USERNAME, password=PASSWORD, serial_id=SERIAL_ID)
+    diagral.session = SimpleNamespace(closed=False)
+    with (
+        patch.object(diagral, "_request", new=AsyncMock()) as request,
+        pytest.raises(AuthenticationError, match="get connection state"),
+    ):
+        await diagral.get_connection_state()
+
+    request.assert_not_awaited()
+
+
+async def test_get_connection_state_without_serial_id() -> None:
+    """Test that a client created without a serial ID is refused before any request."""
+    diagral = DiagralAPI(
+        username=USERNAME, password=PASSWORD, apikey=API_KEY, secret_key=SECRET_KEY
+    )
+    diagral.session = SimpleNamespace(closed=False)
+    with (
+        patch.object(diagral, "_request", new=AsyncMock()) as request,
+        pytest.raises(ConfigurationError, match="serial_id is required"),
+    ):
+        await diagral.get_connection_state()
+
+    request.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("unreported_fields")
+async def test_get_connection_state_reports_a_missing_field() -> None:
+    """Test that an answer without `connected` leaves it None and is recorded."""
+    diagral = _signed_client()
+    with patch.object(diagral, "_request", new=AsyncMock(return_value=({}, 200))):
+        state = await diagral.get_connection_state()
+
+    assert state.connected is None
+    assert models.unexpected_data() == [
+        {"model": "ConnectionState", "field": "connected", "problem": "is missing"}
+    ]
+
+
 #################################
 # DiagralAPI WebHook Test Cases #
 #################################
@@ -3534,8 +3612,9 @@ async def test_http_status_determines_error_even_with_non_json_body(
     assert f"(HTTP {status})" in str(caught.value)
     # "service error" would read as an outage for a request Diagral refused.
     assert ("service error" in str(caught.value)) is (status >= 500)
-    if status in (403, 423, 429) or status >= 500:
+    if status in (403, 423, 429):
         response.json.assert_not_awaited()
+    assert caught.value.detail is None
 
 
 @pytest.mark.parametrize(
@@ -3774,6 +3853,39 @@ async def test_no_anomalies_and_subscription_conflict_are_preserved(
     assert caught.value.status_code == 409
     assert caught.value.detail == "Subscription already exists"
     assert "private-serial" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("status", "detail", "kept"),
+    [
+        (
+            500,
+            (
+                "could not establish connection to system SOAP fault occurred: "
+                "The TTV FACADE00C0FFEE was not found"
+            ),
+            "could not establish connection to system",
+        ),
+        (
+            503,
+            "SOAP service temporarily unavailable.",
+            "SOAP service temporarily unavailable.",
+        ),
+        (500, "Internal failure for FACADE00C0FFEE", None),
+    ],
+    ids=["box-unreachable", "box-not-answering", "unknown"],
+)
+async def test_server_error_keeps_why_the_box_was_not_reached(
+    api: DiagralAPI, status: int, detail: str, kept: str | None
+) -> None:
+    """Test that a 5xx keeps Diagral's known reason, never the serial after it."""
+    install_response(api, status, {"detail": detail})
+    with pytest.raises(ServerError) as caught:
+        await api.get_system_status()
+    assert caught.value.status_code == status
+    assert caught.value.detail == kept
+    assert str(caught.value).startswith(f"Diagral service error (HTTP {status})")
+    assert "FACADE00C0FFEE" not in str(caught.value)
 
 
 def test_diagral_api_error_detail_defaults_to_none() -> None:
@@ -4557,6 +4669,7 @@ _READS = {
     "get_system_status": lambda: {"status": "OFF", "activated_groups": [1]},
     "get_anomalies": lambda: {"created_at": "2025-02-16T10:15:12", "sensors": []},
     "get_automatism_rudes": lambda: {"rudes": []},
+    "get_connection_state": lambda: {"connected": True},
     "get_webhook": lambda: {
         "transmitter_id": SERIAL_ID,
         "webhook_url": WEBHOOK_URL,
