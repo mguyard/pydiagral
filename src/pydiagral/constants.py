@@ -3,6 +3,16 @@
 BASE_URL = "https://appv3.tt-monitor.com/emerald"
 API_VERSION = "v1"
 
+# A serial ID as Diagral accepts it on every route; it keys systems upper-cased.
+SERIAL_ID_PATTERN = r"[0-9A-Fa-f]{14}"
+
+# A webhook URL pydiagral sends to Diagral: https only, the scheme in any case.
+WEBHOOK_URL_PATTERN = r"(?i)https://"
+
+# The `event` of the call Diagral sends to a webhook URL before saving a
+# subscription; the endpoint must answer it with any 2xx status within 3 seconds.
+WEBHOOK_VERIFICATION_EVENT = "webhook.verification"
+
 # Brands sharing the Emerald cloud, as the login endpoint names them.
 VENDORS = ("DIAGRAL", "DAITEM", "EDAITEM", "LOGISTYALMA", "DISTRIBUTION")
 DEFAULT_VENDOR = "DIAGRAL"
@@ -21,6 +31,34 @@ AUTOMATISM_CANALS = (
     "RELAIS_1_CENTRALE",
     "RELAIS_2_CENTRALE",
 )
+
+# Patterns of the error details an exception message may repeat, matched as
+# regular expressions: only the matched text is kept. A detail may also carry the
+# serial or echo what the request sent, so anything else stays out of messages.
+KEPT_ERROR_DETAILS = (
+    r"No anomalies found",
+    r"Subscription already exists",
+    r"No subscription found for",
+    r"serial_id must be 14 hexadecimal characters\.",
+    # Why Diagral refused a signed request (401).
+    r"Invalid PIN code",
+    r"Invalid API key for this system",
+    r"Timestamp is too old or invalid",
+    # Why Diagral refused a webhook URL, after calling it to check it.
+    r"Webhook endpoint answered \d{3}",
+    r"Webhook endpoint did not answer within \d+ s",
+    r"Webhook endpoint could not be reached",
+    r"Webhook host could not be resolved",
+    r"Webhook URL must point to a public address",
+    r"Webhook URL must use https",
+)
+
+# The 401 detail that singles out a wrong PIN code among refused credentials.
+PIN_REJECTED_DETAIL = "Invalid PIN code"
+
+# HTTP statuses of a busy system: 423 when Diagral cannot open a session with it,
+# 429 while another command or a configuration refresh runs on it.
+SYSTEM_BUSY_STATUSES = frozenset({423, 429})
 
 # Seconds allowed for a whole request (connection, sending, response).
 DEFAULT_REQUEST_TIMEOUT = 30

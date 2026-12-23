@@ -740,8 +740,8 @@ def parse_args() -> argparse.Namespace:
         parser.error("--wait and --listen-for cannot be negative")
     if not args.timeout > 0:
         parser.error("--timeout must be a positive number of seconds")
-    if args.public_url and urlsplit(args.public_url).scheme not in {"http", "https"}:
-        parser.error("--public-url must start with http:// or https://")
+    if args.public_url and urlsplit(args.public_url).scheme.lower() != "https":
+        parser.error("--public-url must start with https://")
     return args
 
 

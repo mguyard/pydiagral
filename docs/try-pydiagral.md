@@ -171,7 +171,7 @@ The scenarios that arm **always disarm at the end**: after the wait, and when th
 | `--trigger {none,presence,arm}` | `none` | What `webhook-listen` does to provoke a notification |
 | `--listen-for SECONDS` | `120` | How long `webhook-listen` listens |
 | `--port PORT` | `8080` | The local port `webhook-listen` listens on |
-| `--public-url URL` | found alone in Codespaces | The public URL of your tunnel to that port |
+| `--public-url URL` | found alone in Codespaces | The public `https://` URL of your tunnel to that port: Diagral refuses any other |
 | `--debug` | off | Logs every request and answer — see [Debug log](#debug-log) |
 
 ## Testing webhooks
@@ -272,6 +272,7 @@ python try_pydiagral.py status --debug 2> debug.log
 | `DIAGRAL_USERNAME and DIAGRAL_PASSWORD are required` | `.env` is missing, not next to the script, or does not set them |
 | `DIAGRAL_SERIAL_ID is required for these scenarios` | Set it, or run `systems` to find it |
 | `!! status failed: PIN code required to …` | Set `DIAGRAL_PIN_CODE` |
+| `!! status failed: Diagral rejected the PIN code (HTTP 401)` | `DIAGRAL_PIN_CODE` is not a code of the alarm: check it |
 | `error: unknown scenario` | A typo in a scenario name: `--help` lists them |
 | `Diagral request timed out` | Diagral did not answer within `--timeout`, 30 seconds by default. Its answers can be slow, which is why hass-diagral allows 60 seconds or more: run the scenario again with `--timeout 60`. The time printed after each scenario shows which ones are slow |
 | `A webhook subscription already exists` | See [One subscription per box](#testing-webhooks) |
