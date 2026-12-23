@@ -30,6 +30,7 @@ from .constants import (
     ISSUES_URL,
     MAX_LISTED_VALUE_LENGTH,
     MAX_UNEXPECTED_DATA,
+    WEBHOOK_VERIFICATION_EVENT,
 )
 from .exceptions import ModelValidationError
 from .utils import Redacted, schema_key
@@ -1544,6 +1545,8 @@ class WebHookNotification(CamelCaseModel):
     Methods:
         from_dict(data: dict) -> WebHookNotification:
             Create an instance of WebHookNotification from a dictionary.
+        is_verification(payload: Any) -> bool:
+            Tell the call Diagral sends to check a webhook URL from a notification.
 
     Examples:
         >>> data = {
@@ -1573,6 +1576,36 @@ class WebHookNotification(CamelCaseModel):
     user: WebHookNotificationUser | None
     date_time: datetime
 
+    @staticmethod
+    def is_verification(payload: Any) -> bool:
+        """Return whether a webhook payload is Diagral's check of the URL.
+
+        Before saving a subscription, Diagral posts
+        `{"event": "webhook.verification", "transmitter_id": ...}` to the URL, and
+        saves it only when the endpoint answers any 2xx status within 3 seconds.
+        That call is not a notification: answer it, and do not parse it. This never
+        raises and records nothing in `unexpected_data()`.
+
+        Args:
+            payload (Any): The decoded JSON body the webhook received.
+
+        Returns:
+            bool: True for the verification call, False for anything else.
+
+        Examples:
+            >>> WebHookNotification.is_verification(
+            ...     {"event": "webhook.verification", "transmitter_id": "0123456789ABCD"}
+            ... )
+            True
+            >>> WebHookNotification.is_verification({"alarm_code": "1130"})
+            False
+
+        """
+        return (
+            isinstance(payload, dict)
+            and payload.get("event") == WEBHOOK_VERIFICATION_EVENT
+        )
+
     @classmethod
     def from_dict(cls, data: dict) -> WebHookNotification:
         """Create an instance of WebHookNotification from a dictionary.
@@ -1581,12 +1614,19 @@ class WebHookNotification(CamelCaseModel):
         device/group indexes are normalized to strings.
 
         Raises:
-            ModelValidationError: If a required field is missing or the payload is malformed.
+            ModelValidationError: If a required field is missing, the payload is
+                malformed, or it is Diagral's verification call: check
+                `is_verification()` first.
 
         """
 
         if not isinstance(data, dict):
             raise ModelValidationError("Webhook notification must be an object")
+        if cls.is_verification(data):
+            raise ModelValidationError(
+                "Webhook verification call, not a notification: "
+                "answer it without parsing it"
+            )
         _report_undeclared_keys(cls, data)
         transmitter_id = data.get("transmitter_id")
         if not isinstance(transmitter_id, str) or not transmitter_id.strip():
