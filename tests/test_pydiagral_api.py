@@ -3944,6 +3944,21 @@ async def test_unknown_error_body_is_logged(
     assert caught.value.detail is None
 
 
+async def test_unknown_error_body_is_not_processed_without_debug(
+    api: DiagralAPI, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test that the error text is neither masked nor logged when DEBUG is off."""
+    install_response(api, 401, "Key not allowed anymore")
+    with (
+        caplog.at_level(logging.INFO, logger="pydiagral.api"),
+        patch.object(api_module, "mask_text") as mask,
+        pytest.raises(AuthenticationError),
+    ):
+        await api.get_configuration()
+    mask.assert_not_called()
+    assert "Unrecognized" not in caplog.text
+
+
 async def test_unknown_error_log_masks_identifiers(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
