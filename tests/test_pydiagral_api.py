@@ -66,7 +66,13 @@ from pydiagral.models import (
     Webhook,
     WebHookNotification,
 )
-from pydiagral.utils import generate_hmac_signature, redact, schema_key, shape
+from pydiagral.utils import (
+    generate_hmac_signature,
+    mask_text,
+    redact,
+    schema_key,
+    shape,
+)
 
 # Logger configuration
 api_logger = logging.getLogger("pydiagral.api")
@@ -3910,6 +3916,115 @@ async def test_unknown_or_missing_detail_is_none(
     with pytest.raises(DiagralAPIError) as caught:
         await api.get_configuration()
     assert caught.value.detail is None
+
+
+@pytest.mark.parametrize(
+    ("body", "logged"),
+    [
+        ("Key not allowed anymore", "JSON str: Key not allowed anymore"),
+        ({"detail": "Key not allowed"}, "JSON object: Key not allowed"),
+        ({"message": "some text"}, "JSON object: {'message': '<str:9>'}"),
+        (["some text"], "JSON list: ['<str:9>']"),
+        (None, "JSON NoneType: None"),
+    ],
+    ids=["string", "detail", "no-detail", "list", "null"],
+)
+async def test_unknown_error_body_is_logged(
+    api: DiagralAPI, caplog: pytest.LogCaptureFixture, body: Any, logged: str
+) -> None:
+    """Test that an unrecognized error body reaches the debug log, not the exception."""
+    install_response(api, 401, body)
+    with (
+        caplog.at_level(logging.DEBUG, logger="pydiagral"),
+        pytest.raises(AuthenticationError) as caught,
+    ):
+        await api.get_configuration()
+    assert f"Unrecognized Diagral error (HTTP 401), {logged}" in caplog.text
+    assert str(caught.value) == "Diagral authentication error (HTTP 401)"
+    assert caught.value.detail is None
+
+
+async def test_unknown_error_body_is_not_processed_without_debug(
+    api: DiagralAPI, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test that the error text is neither masked nor logged when DEBUG is off."""
+    install_response(api, 401, "Key not allowed anymore")
+    with (
+        caplog.at_level(logging.INFO, logger="pydiagral.api"),
+        patch.object(api_module, "mask_text") as mask,
+        pytest.raises(AuthenticationError),
+    ):
+        await api.get_configuration()
+    mask.assert_not_called()
+    assert "Unrecognized" not in caplog.text
+
+
+async def test_unknown_error_log_masks_identifiers(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that the logged text of an unknown error holds no credential."""
+    secrets = [USERNAME, "secretword", SERIAL_ID, "keyword", "hmacword", PIN_CODE]
+    api = DiagralAPI(
+        username=USERNAME,
+        password="secretword",
+        serial_id=SERIAL_ID,
+        apikey="keyword",
+        secret_key="hmacword",
+        pincode=PIN_CODE,
+    )
+    install_response(api, 401, f"Refused {' '.join(secrets)} {SERIAL_ID.lower()}")
+    with (
+        caplog.at_level(logging.DEBUG, logger="pydiagral"),
+        pytest.raises(AuthenticationError),
+    ):
+        await api.get_configuration()
+    line = next(m for m in caplog.messages if m.startswith("Unrecognized"))
+    assert "Refused" in line
+    for secret in secrets:
+        assert secret.lower() not in line.lower()
+
+
+async def test_known_error_is_not_logged_as_unrecognized(
+    api: DiagralAPI, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test that a recognized reason adds no line to the log."""
+    install_response(api, 401, {"detail": "Invalid API key for this system"})
+    with (
+        caplog.at_level(logging.DEBUG, logger="pydiagral"),
+        pytest.raises(AuthenticationError),
+    ):
+        await api.get_configuration()
+    assert "Unrecognized" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("text", "masked"),
+    [
+        ("Field serial_id isn't valid.", "Field serial_id isn't valid."),
+        ("Unknown 'FACADE00C0FFEE'!", f"Unknown {REDACTED}"),
+        ("See https://a.example/token", f"See {REDACTED}"),
+        ("User bob@example.com", f"User {REDACTED}"),
+        ("Hidden, HIDDEN", f"{REDACTED} , {REDACTED}"),
+        ("Key some-secret-key", f"Key {REDACTED}"),
+        (f"Token {'a' * 21}", f"Token {REDACTED}"),
+        ("word " * 100, f"{('word ' * 40)[:200]}..."),
+        ("", ""),
+    ],
+    ids=[
+        "words",
+        "serial",
+        "url",
+        "email",
+        "secret",
+        "hyphens",
+        "long-word",
+        "long",
+        "empty",
+    ],
+)
+def test_mask_text(text: str, masked: str) -> None:
+    """Test that only plain words survive in a masked text."""
+    assert mask_text(text, ["hidden", None, ""]) == masked
 
 
 async def test_rejected_pin_raises_pin_code_error(api: DiagralAPI) -> None:

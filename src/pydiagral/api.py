@@ -66,7 +66,7 @@ from .models import (
     TryConnectResult,
     Webhook,
 )
-from .utils import Redacted, generate_hmac_signature, shape
+from .utils import Redacted, generate_hmac_signature, mask_text, shape
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 
@@ -251,6 +251,36 @@ class DiagralAPI:
                 return match.group(0)
         return None
 
+    def __log_unknown_error(self, status: int, error_data: Any) -> None:
+        """Log an error body whose reason is not recognized, without its identifiers.
+
+        Users attach debug logs to public issues: this is how an undocumented
+        answer from Diagral gets known.
+        """
+        if not _LOGGER.isEnabledFor(logging.DEBUG):
+            return
+        is_object = isinstance(error_data, dict)
+        detail = error_data.get("detail") if is_object else error_data
+        _LOGGER.debug(
+            "Unrecognized Diagral error (HTTP %s), %s: %s",
+            status,
+            "JSON object" if is_object else f"JSON {type(error_data).__name__}",
+            mask_text(
+                detail,
+                (
+                    self.username,
+                    self.__password,
+                    self.serial_id,
+                    self.__apikey,
+                    self.__secret_key,
+                    self.__pincode,
+                    self.__access_token,
+                ),
+            )
+            if isinstance(detail, str)
+            else shape(error_data),
+        )
+
     def __measure_clock(
         self, date_header: str | None, sent_at: float, round_trip: float
     ) -> None:
@@ -430,6 +460,8 @@ class DiagralAPI:
                     except (aiohttp.ContentTypeError, ValueError):
                         error_data = {}
                     known_detail = self.__known_detail(error_data)
+                    if known_detail is None:
+                        self.__log_unknown_error(status, error_data)
                     if status >= 500:
                         message = f"Diagral service error (HTTP {status})"
                         if known_detail:

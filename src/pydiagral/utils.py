@@ -1,5 +1,6 @@
 """Module providing utility functions for Diagral API."""
 
+from collections.abc import Iterable
 import hashlib
 import hmac
 import re
@@ -9,6 +10,8 @@ from urllib.parse import urlsplit
 from .constants import (
     AUTOMATISM_CANALS,
     MAX_LISTED_VALUE_LENGTH,
+    MAX_LOGGED_ERROR_LENGTH,
+    MAX_LOGGED_WORD_LENGTH,
     MAX_SHAPE_INT_DIGITS,
     REDACTED,
     SENSITIVE_KEYS,
@@ -150,6 +153,39 @@ def _redact_url_path(value: Any) -> str:
             port = f":{parts.port}" if parts.port else ""
             return f"{parts.scheme}://{parts.hostname}{port}/{REDACTED}"
     return REDACTED
+
+
+# A plain word or a field name, with the punctuation around it.
+_PLAIN_WORD = re.compile(r"[^\w\s]*([A-Za-z_]+(?:'[A-Za-z]+)?)?[^\w\s]*")
+
+
+def mask_text(text: str, secrets: Iterable[str | None] = ()) -> str:
+    """Return a free text with everything but its plain words masked, for logging.
+
+    The given secrets are masked first, whatever their case. A word holding a digit,
+    joined by other punctuation (e-mail, URL) or too long may be an identifier, so it
+    is masked too. The result is cut to `constants.MAX_LOGGED_ERROR_LENGTH`.
+
+    Examples:
+        >>> mask_text("Unknown key 4f2a for bob", secrets=["bob"])
+        'Unknown key **REDACTED** for **REDACTED**'
+
+    """
+    # Longest first, so that a secret containing another is masked whole.
+    for secret in sorted(filter(None, secrets), key=len, reverse=True):
+        text = re.sub(re.escape(secret), " 0 ", text, flags=re.IGNORECASE)
+    masked = " ".join(
+        word if _is_plain_word(word) else REDACTED for word in text.split()
+    )
+    if len(masked) > MAX_LOGGED_ERROR_LENGTH:
+        return f"{masked[:MAX_LOGGED_ERROR_LENGTH]}..."
+    return masked
+
+
+def _is_plain_word(word: str) -> bool:
+    """Tell whether a word of a free text can be logged as is."""
+    match = _PLAIN_WORD.fullmatch(word)
+    return match is not None and len(match.group(1) or "") <= MAX_LOGGED_WORD_LENGTH
 
 
 class Redacted:
