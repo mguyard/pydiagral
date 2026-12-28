@@ -56,6 +56,11 @@ KEPT_ERROR_DETAILS = (
     r"SOAP service temporarily unavailable\.",
 )
 
+# Longest unknown error text a debug line shows, and its longest unmasked word: a
+# longer one is more likely an identifier than a word.
+MAX_LOGGED_ERROR_LENGTH = 200
+MAX_LOGGED_WORD_LENGTH = 20
+
 # The 401 detail that singles out a wrong PIN code among refused credentials.
 PIN_REJECTED_DETAIL = "Invalid PIN code"
 
