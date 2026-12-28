@@ -1,3 +1,10 @@
+# [2.0.0-beta.7](https://github.com/mguyard/pydiagral/compare/v2.0.0-beta.6...v2.0.0-beta.7) (2026-12-28)
+
+
+### Features
+
+* **api:** ✨ Log unrecognized Diagral errors with identifiers masked ([e719966](https://github.com/mguyard/pydiagral/commit/e719966bc79a5569c39566de51c0c0f88c5266b0))
+
 # [2.0.0-beta.6](https://github.com/mguyard/pydiagral/compare/v2.0.0-beta.5...v2.0.0-beta.6) (2026-12-23)
 
 
