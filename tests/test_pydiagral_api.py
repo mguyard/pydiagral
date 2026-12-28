@@ -3944,6 +3944,25 @@ async def test_unknown_error_body_is_logged(
     assert caught.value.detail is None
 
 
+@pytest.mark.parametrize(
+    "error",
+    [aiohttp.ContentTypeError(None, (), message="HTML"), ValueError("bad JSON")],
+    ids=["html", "malformed"],
+)
+async def test_unreadable_error_body_is_logged_as_not_json(
+    api: DiagralAPI, caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    """Test that an error page that is not JSON is not logged as an empty object."""
+    install_response(api, 502, error=error)
+    with (
+        caplog.at_level(logging.DEBUG, logger="pydiagral"),
+        pytest.raises(ServerError),
+    ):
+        await api.get_configuration()
+    assert "Unrecognized Diagral error (HTTP 502), not JSON" in caplog.text
+    assert "JSON object" not in caplog.text
+
+
 async def test_unknown_error_body_is_not_processed_without_debug(
     api: DiagralAPI, caplog: pytest.LogCaptureFixture
 ) -> None:

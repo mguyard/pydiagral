@@ -251,13 +251,18 @@ class DiagralAPI:
                 return match.group(0)
         return None
 
-    def __log_unknown_error(self, status: int, error_data: Any) -> None:
+    def __log_unknown_error(
+        self, status: int, error_data: Any, *, is_json: bool = True
+    ) -> None:
         """Log an error body whose reason is not recognized, without its identifiers.
 
         Users attach debug logs to public issues: this is how an undocumented
         answer from Diagral gets known.
         """
         if not _LOGGER.isEnabledFor(logging.DEBUG):
+            return
+        if not is_json:
+            _LOGGER.debug("Unrecognized Diagral error (HTTP %s), not JSON", status)
             return
         is_object = isinstance(error_data, dict)
         detail = error_data.get("detail") if is_object else error_data
@@ -455,13 +460,15 @@ class DiagralAPI:
                         )
                     # Error pages may be HTML, empty or malformed JSON; the status
                     # alone then chooses the exception class.
+                    is_json = True
                     try:
                         error_data = await response.json()
                     except (aiohttp.ContentTypeError, ValueError):
                         error_data = {}
+                        is_json = False
                     known_detail = self.__known_detail(error_data)
                     if known_detail is None:
-                        self.__log_unknown_error(status, error_data)
+                        self.__log_unknown_error(status, error_data, is_json=is_json)
                     if status >= 500:
                         message = f"Diagral service error (HTTP {status})"
                         if known_detail:
