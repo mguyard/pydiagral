@@ -54,7 +54,7 @@ dev = [
     "pytest-asyncio",
     "pytest-cov",
     "pytest-html",
-    "ruff==0.17.6",
+    "ruff==0.17.8",
 ]
 
 [tool.hatch.build.targets.wheel]
